@@ -251,3 +251,41 @@ def signal_table(prices, weights, window, decided):
         "weight next month": held, "ETF return next month": prices.loc[nxt] / prices.loc[decided] - 1,
     })
 
+
+STRESS_PERIODS = {   # (first, last) month of returns, both included
+    "Global financial crisis (Nov 2007 - Feb 2009)": ("2007-11", "2009-02"),
+    "Rebound after the crisis (Mar 2009 - Dec 2009)": ("2009-03", "2009-12"),
+    "Euro debt crisis (May 2011 - Sep 2011)": ("2011-05", "2011-09"),
+    "Equity sell-off (Oct 2018 - Dec 2018)": ("2018-10", "2018-12"),
+    "Covid crash (Feb 2020 - Mar 2020)": ("2020-02", "2020-03"),
+    "Covid rebound (Apr 2020 - Dec 2020)": ("2020-04", "2020-12"),
+    "Inflation and rate shock (Jan 2022 - Dec 2022)": ("2022-01", "2022-12"),
+}
+
+
+def stress_returns(series, periods=STRESS_PERIODS):
+    """Compounded return of each portfolio in each stress period (periods not fully in the sample are skipped).
+    series: dict {name: monthly return series}."""
+    df = pd.DataFrame(series)
+    months = df.index.to_period("M")
+    rows = {}
+    for label, (a, b) in periods.items():
+        inside = (months >= pd.Period(a, "M")) & (months <= pd.Period(b, "M"))
+        if inside.sum() == len(pd.period_range(a, b, freq="M")):
+            rows[label] = (1 + df[inside]).prod() - 1
+    return pd.DataFrame(rows).T
+
+
+def relative_stats(r, rf, others, ppy=12):
+    """The strategy against each other portfolio: OLS alpha/beta on excess returns, correlation,
+    tracking error and information ratios. others: dict {name: monthly return series}."""
+    out = {}
+    for name, b in others.items():
+        st = perf_stats(r, rf, b, ppy)
+        out[f"vs {name}"] = {"Alpha (ann.)": st["Alpha (ann.)"], "Alpha t-stat": st["Alpha t-stat"],
+                             "Beta": st["Beta"], "Correlation": r.corr(b),
+                             "Tracking error (ann.)": st["Tracking error (ann.)"],
+                             "Information ratio": st["Information ratio"],
+                             "Info. ratio (TE-based)": st["Info. ratio (TE-based)"]}
+    return pd.DataFrame(out)
+

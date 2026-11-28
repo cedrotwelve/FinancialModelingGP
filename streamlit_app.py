@@ -210,8 +210,9 @@ def add_prospectus_line(fig, y):
                                  line=dict(color="#7fa7cf", width=1.6, dash="dash")))
 
 
-tab1, tab2, tab3, tab6, tab7, tab4, tab5 = st.tabs(["Performance", "Drawdowns", "How it works", "Month by month",
-                                                   "Trade log", "Allocation", "Calendar years"])
+tab1, tab2, tab8, tab3, tab6, tab7, tab4, tab5 = st.tabs(["Performance", "Drawdowns", "Stress tests", "How it works",
+                                                         "Month by month", "Trade log", "Allocation",
+                                                         "Calendar years"])
 
 with tab1:
     fig = go.Figure()
@@ -354,6 +355,23 @@ with tab7:
         st.download_button("⬇ Trade log (CSV)", trades.to_csv(index=False).encode(),
                            file_name=f"trade_log_ma{ma_window}.csv", mime="text/csv")
 
+with tab8:
+    stress = core.stress_returns(series)
+    st.markdown("Compounded return in the main stress episodes and in the recoveries that followed. The periods "
+                "are fixed in advance from well-known market events, not chosen from the results.")
+    order = [STRATEGY_NAME, STATIC_NAME, BENCHMARK_NAME, REF_NAME]
+    fig = go.Figure()
+    for k in order:
+        fig.add_trace(go.Bar(y=stress.index, x=stress[k], name=k, orientation="h", marker_color=COLORS[k],
+                             hovertemplate="%{x:.1%}"))
+    fig = base_layout(fig, "Returns in stress periods and recoveries", height=120 + 70 * len(stress),
+                      barmode="group")
+    fig.update_xaxes(tickformat=".0%"); fig.update_yaxes(autorange="reversed")
+    fig.update_layout(hovermode="y unified")
+    st.plotly_chart(fig, width="stretch")
+    table = stress[order].assign(**{"Strategy − static": stress[STRATEGY_NAME] - stress[STATIC_NAME]})
+    st.dataframe(table.apply(lambda col: col.map(lambda v: f"{v:+.1%}")), width="stretch")
+
 # ---- Performance table -----------------------------------------------------------
 st.subheader("Performance measures")
 st.dataframe(core.format_table(stats), width="stretch", height=35 * (len(stats) + 1) + 3)   # all rows visible
@@ -363,6 +381,14 @@ st.caption("Monthly simple returns, Jan 2006 – Dec 2025. All portfolios net of
            "version is shown for completeness). Means ×12, volatilities ×√12. Blank cells: the 60/40 is the "
            "benchmark, so its beta is 1 and its alpha 0 by definition and the information ratio is not "
            "defined; the S&P 500 is shown for reference only, without regression measures.")
+
+st.subheader("The strategy against each portfolio")
+relative = core.relative_stats(series[STRATEGY_NAME], out["rf"],
+                               {k: v for k, v in series.items() if k != STRATEGY_NAME}, PERIODS_PER_YEAR)
+st.dataframe(core.format_table(relative), width="stretch")
+st.caption("Against the static 25% mix, alpha and the information ratio isolate what the trend filter adds: both "
+           "portfolios hold the same four ETFs. The 60/40 remains the main benchmark; the S&P 500 is for "
+           "information only.")
 
 # ---- Downloads -------------------------------------------------------------------
 monthly = pd.DataFrame({
