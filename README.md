@@ -25,7 +25,7 @@ backtested in Python, with an interactive Streamlit app.
 | `backtest_core.py` | Data download, allocation rule, backtest engine and performance measures. Same code as the function cells of the notebook |
 | `streamlit_app.py` | Interactive app: change the moving-average window, the transaction cost, or switch the filter off |
 | `requirements.txt` | Python dependencies (used by Streamlit Community Cloud) |
-| `make_snapshot.py`, `data/prices_snapshot.csv` | Emergency copy of the monthly prices, used by the app **only** if the live Yahoo Finance download fails (the app then shows a warning). The notebook never uses it |
+| `make_snapshot.py`, `data/prices_snapshot.csv` | Emergency copy of the monthly prices and US CPI, used by the app **only** if the live Yahoo Finance download fails (the app then shows a warning). The notebook never uses it |
 
 With its default settings (filter on, 10-month window, 10 bp costs) the app shows the same numbers as the notebook,
 because both call `backtest_core.run_all()`.

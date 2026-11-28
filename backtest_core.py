@@ -51,6 +51,24 @@ def rf_from_irx(irx_pct, periods_per_year=12):
     return ((1 + y) ** (1 / periods_per_year) - 1).shift(1).rename("rf")
 
 
+def download_cpi(start, end, series="CPIAUCSL", retries=3, pause=5):
+    """US consumer price index (FRED, monthly, seasonally adjusted), relabelled at month-end.
+    Used only to measure results after inflation; it never enters an investment decision."""
+    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}&coed={end}"
+    for attempt in range(retries):
+        try:
+            cpi = pd.read_csv(url, index_col=0, parse_dates=True).iloc[:, 0]
+            break
+        except Exception as e:
+            if attempt + 1 == retries:
+                raise RuntimeError(f"FRED did not return {series}: {e}. Re-run the cell.")
+            time.sleep(pause)
+    cpi = pd.to_numeric(cpi, errors="coerce").dropna()
+    cpi.index = cpi.index.to_period("M").to_timestamp(how="end").normalize()
+    cpi.index.name = "date"
+    return cpi.rename("CPI")
+
+
 def make_fixed_rule(weights):
     """Constant target weights (used for the 60/40 benchmark)."""
     w = pd.Series(weights, dtype=float)
@@ -324,4 +342,43 @@ def breakeven_cost(prices, rf, base_weights, bench_weights, ma_window, versus="s
         mid = (lo + up) / 2
         lo, up = (mid, up) if gap(mid) > 0 else (lo, mid)
     return (lo + up) / 2
+
+
+def inflation_stats(series, inflation, ppy=12):
+    """Results after inflation. series: dict {name: monthly returns}; inflation: monthly CPI change."""
+    infl = inflation.reindex(next(iter(series.values())).index)
+    years = len(infl) / ppy
+    cpi_growth = (1 + infl).prod()
+    out = {}
+    for name, r in series.items():
+        real = (1 + r) / (1 + infl) - 1
+        cal_real = (1 + real).groupby(real.index.year).prod() - 1
+        out[name] = {"CAGR": (1 + r).prod() ** (1 / years) - 1,
+                     "Inflation (CAGR)": cpi_growth ** (1 / years) - 1,
+                     "Real CAGR": (1 + real).prod() ** (1 / years) - 1,
+                     "Real value of 1": (1 + real).prod(),
+                     "Years beating inflation": (cal_real > 0).mean(),
+                     "Worst real 12-month return": (1 + real).rolling(ppy).apply(np.prod, raw=True).min() - 1}
+    return pd.DataFrame(out)
+
+
+def rolling_annualized(r, months, ppy=12):
+    """Annualized return over every window of `months` consecutive months (overlapping, monthly step)."""
+    return (1 + r).rolling(months).apply(np.prod, raw=True).dropna() ** (ppy / months) - 1
+
+
+def horizon_stats(series, inflation, years=(5, 10), ppy=12):
+    """Outcomes over the client's horizon: every window of 5 or 10 years in the sample (overlapping)."""
+    infl = inflation.reindex(next(iter(series.values())).index)
+    out = {}
+    for y in years:
+        m = y * ppy
+        for name, r in series.items():
+            nominal = rolling_annualized(r, m, ppy)
+            real = rolling_annualized((1 + r) / (1 + infl) - 1, m, ppy)
+            out[(f"{y}-year windows", name)] = {
+                "Number of windows": len(nominal), "Worst (ann.)": nominal.min(), "Median (ann.)": nominal.median(),
+                "Best (ann.)": nominal.max(), "Share with a loss": (nominal < 0).mean(),
+                "Share below inflation": (real < 0).mean(), "Worst real (ann.)": real.min()}
+    return pd.DataFrame(out)
 

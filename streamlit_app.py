@@ -64,7 +64,8 @@ SNAPSHOT = Path(__file__).parent / "data" / "prices_snapshot.csv"   # emergency 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading monthly prices from Yahoo Finance ...")
 def load_live():
-    return core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
+    raw = core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
+    return raw.join(core.download_cpi(DATA_START, END), how="left")        # US CPI from FRED
 
 
 def load_data():
@@ -78,26 +79,27 @@ def load_data():
         raw = pd.read_csv(SNAPSHOT, index_col=0, parse_dates=True, comment="#")
         with open(SNAPSHOT) as f:
             source = "snapshot " + f.readline().split("saved")[-1].strip()
-    return raw[list(BASE_WEIGHTS)], core.rf_from_irx(raw[RF_TICKER], PERIODS_PER_YEAR), source
+    return (raw[list(BASE_WEIGHTS)], core.rf_from_irx(raw[RF_TICKER], PERIODS_PER_YEAR),
+            raw["CPI"].pct_change(), source)
 
 
 @st.cache_data(show_spinner=False)
 def compute(ma_window, use_filter, tc_bps, core_version, data_source):
-    prices, rf_ret, _ = load_data()
+    prices, rf_ret, _, _ = load_data()
     return core.run_all(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, use_filter,
                         tc_bps, tc_bps, REBALANCE, START, ref_weights=REF_WEIGHTS)   # same costs for all
 
 
 @st.cache_data(show_spinner="Running the backtest for every moving-average window ...")
 def robustness(tc_bps, core_version, data_source):
-    prices, rf_ret, _ = load_data()
+    prices, rf_ret, _, _ = load_data()
     return core.window_sensitivity(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, range(2, 13), tc_bps,
                                    REBALANCE, START, PERIODS_PER_YEAR)
 
 
 @st.cache_data(show_spinner="Finding the breakeven trading cost ...")
 def breakevens(ma_window, core_version, data_source):
-    prices, rf_ret, _ = load_data()
+    prices, rf_ret, _, _ = load_data()
     return tuple(core.breakeven_cost(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, v, REBALANCE, START)
                  for v in ("static", "benchmark"))
 
@@ -153,7 +155,7 @@ st.markdown('<p class="subtitle">25% each in US equities, developed ex-US equiti
             'moving average. Monthly backtest, January 2006 – December 2025.</p>', unsafe_allow_html=True)
 
 try:
-    prices, rf_ret, data_source = load_data()
+    prices, rf_ret, inflation, data_source = load_data()
     out = compute(ma_window, use_filter, tc_bps, CORE_VERSION, data_source)
     out_p = compute(PROSPECTUS["ma_window"], PROSPECTUS["use_filter"], PROSPECTUS["tc_bps"], CORE_VERSION,
                     data_source)
@@ -164,7 +166,7 @@ except Exception as e:
         st.rerun()
     st.stop()
 if data_source != "live":
-    st.warning(f"Yahoo Finance is not responding right now, so this page uses the emergency copy of the same "
+    st.warning(f"Yahoo Finance or FRED is not responding right now, so this page uses the emergency copy of the same "
                f"data saved on {data_source.split()[-1]} (see data/prices_snapshot.csv in the repository). "
                "Reload the page later for live data. The notebook always downloads live data.", icon="⚠️")
 
@@ -178,6 +180,7 @@ cal = pd.DataFrame({k: core.calendar_returns(v) for k, v in series.items()})
 cash_w = 1 - out["weights"].sum(axis=1)
 
 # ---- In plain words (updates with the settings) ----------------------------------
+infl_tab = core.inflation_stats(series, inflation, PERIODS_PER_YEAR)
 s, b, r = stats[STRATEGY_NAME], stats[BENCHMARK_NAME], stats[REF_NAME]
 setting_txt = (f"trend filter on, {ma_window}-month window" if use_filter else "trend filter off") + f", {tc_bps} bp costs"
 mdd = -s["Max drawdown"]
@@ -191,7 +194,8 @@ grew to <b>${cum[STRATEGY_NAME].iloc[-1]:.2f}</b> by {strat.index[-1]:%B %Y}, co
 ${cum[BENCHMARK_NAME].iloc[-1]:.2f} for the 60/40 and ${cum[REF_NAME].iloc[-1]:.2f} for the S&amp;P 500.
 The largest fall from a previous peak was <b>{s['Max drawdown']:.0%}</b>, {position} the client's
 {CLIENT_PAIN_DD:.0%} pain threshold (60/40: {b['Max drawdown']:.0%}; S&amp;P 500: {r['Max drawdown']:.0%}).
-The worst calendar year was {worst_year} ({cal.loc[worst_year, STRATEGY_NAME]:.1%}). {cash_txt}</div>
+The worst calendar year was {worst_year} ({cal.loc[worst_year, STRATEGY_NAME]:.1%}). {cash_txt}
+After US inflation, the strategy grew by <b>{infl_tab.loc["Real CAGR", STRATEGY_NAME]:.1%} a year</b> (60/40: {infl_tab.loc["Real CAGR", BENCHMARK_NAME]:.1%}) and beat inflation in {infl_tab.loc["Years beating inflation", STRATEGY_NAME]:.0%} of calendar years.</div>
 """, unsafe_allow_html=True)
 
 # ---- Headline numbers ----------------------------------------------------------
@@ -224,9 +228,9 @@ def add_prospectus_line(fig, y):
                                  line=dict(color="#7fa7cf", width=1.6, dash="dash")))
 
 
-tab1, tab2, tab8, tab9, tab3, tab6, tab7, tab4, tab5 = st.tabs(
-    ["Performance", "Drawdowns", "Stress tests", "Robustness", "How it works", "Month by month", "Trade log",
-     "Allocation", "Calendar years"])
+tab1, tab2, tab8, tab10, tab9, tab3, tab6, tab7, tab4, tab5 = st.tabs(
+    ["Performance", "Drawdowns", "Stress tests", "Client goals", "Robustness", "How it works", "Month by month",
+     "Trade log", "Allocation", "Calendar years"])
 
 with tab1:
     fig = go.Figure()
@@ -414,6 +418,34 @@ with tab9:
                     f"{PROSPECTUS['tc_bps']} bp.")
     else:
         st.info("Turn the trend filter on to see the breakeven trading cost.")
+
+with tab10:
+    st.markdown("The target client wants to **beat inflation** over **5 to 10 years** without large losses. "
+                "Results after US inflation (CPI), and every 5- and 10-year window in the sample.")
+    st.dataframe(core.format_table(infl_tab, pct_rows=["CAGR", "Inflation (CAGR)", "Real CAGR",
+                                                       "Years beating inflation", "Worst real 12-month return"]),
+                 width="stretch")
+    horizons = core.horizon_stats(series, inflation, (5, 10), PERIODS_PER_YEAR)
+    years_pick = st.radio("Horizon", ["5-year windows", "10-year windows"], horizontal=True)
+    h = horizons[years_pick]
+    h_fmt = h.copy().astype(object)
+    for row in h.index:
+        h_fmt.loc[row] = [f"{v:.0f}" if row == "Number of windows" else f"{v:.1%}" for v in h.loc[row]]
+    st.dataframe(h_fmt, width="stretch")
+    yrs = int(years_pick.split("-")[0])
+    fig = go.Figure()
+    for k, r in series.items():
+        real = core.rolling_annualized((1 + r) / (1 + inflation.reindex(r.index)) - 1, yrs * PERIODS_PER_YEAR)
+        fig.add_trace(go.Scatter(x=real.index, y=real, name=k,
+                                 line=dict(color=COLORS[k], dash=DASH.get(k, "solid"),
+                                           width=2.8 if k == STRATEGY_NAME else 1.5)))
+    fig.add_hline(y=0, line=dict(color="#c0392b", dash="dash"), annotation_text="inflation only",
+                  annotation_position="bottom left")
+    st.plotly_chart(base_layout(fig, f"Annualized return after inflation over the previous {yrs} years",
+                                pct=True), width="stretch")
+    st.caption("Windows overlap (they move one month at a time), so they are not independent observations: they show "
+               "what investors starting in different months would have experienced. Inflation is used only to "
+               "measure results, never in a decision.")
 
 # ---- Performance table -----------------------------------------------------------
 st.subheader("Performance measures")
