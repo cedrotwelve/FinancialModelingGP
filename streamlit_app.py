@@ -6,6 +6,7 @@ Run locally with:  streamlit run streamlit_app.py
 """
 import hashlib
 import importlib
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -58,15 +59,31 @@ div[data-testid="stMetric"] {background: #f2f5f9; border-radius: 10px; padding: 
 
 
 # ---- Data and calculations (cached) ---------------------------------------------
+SNAPSHOT = Path(__file__).parent / "data" / "prices_snapshot.csv"   # emergency copy, see make_snapshot.py
+
+
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading monthly prices from Yahoo Finance ...")
+def load_live():
+    return core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
+
+
 def load_data():
-    raw = core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
-    return raw[list(BASE_WEIGHTS)], core.rf_from_irx(raw[RF_TICKER], PERIODS_PER_YEAR)
+    """Live Yahoo Finance data. Only if that download fails, the emergency copy saved in the repository.
+    Failures are not cached, so the app goes back to live data as soon as Yahoo answers again."""
+    try:
+        raw, source = load_live(), "live"
+    except Exception as live_error:
+        if not SNAPSHOT.exists():
+            raise live_error
+        raw = pd.read_csv(SNAPSHOT, index_col=0, parse_dates=True, comment="#")
+        with open(SNAPSHOT) as f:
+            source = "snapshot " + f.readline().split("saved")[-1].strip()
+    return raw[list(BASE_WEIGHTS)], core.rf_from_irx(raw[RF_TICKER], PERIODS_PER_YEAR), source
 
 
 @st.cache_data(show_spinner=False)
-def compute(ma_window, use_filter, tc_bps, core_version):
-    prices, rf_ret = load_data()
+def compute(ma_window, use_filter, tc_bps, core_version, data_source):
+    prices, rf_ret, _ = load_data()
     return core.run_all(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, use_filter,
                         tc_bps, tc_bps, REBALANCE, START, ref_weights=REF_WEIGHTS)   # same costs for all
 
@@ -122,12 +139,20 @@ st.markdown('<p class="subtitle">25% each in US equities, developed ex-US equiti
             'moving average. Monthly backtest, January 2006 – December 2025.</p>', unsafe_allow_html=True)
 
 try:
-    prices, rf_ret = load_data()
-    out = compute(ma_window, use_filter, tc_bps, CORE_VERSION)
-    out_p = compute(PROSPECTUS["ma_window"], PROSPECTUS["use_filter"], PROSPECTUS["tc_bps"], CORE_VERSION)
+    prices, rf_ret, data_source = load_data()
+    out = compute(ma_window, use_filter, tc_bps, CORE_VERSION, data_source)
+    out_p = compute(PROSPECTUS["ma_window"], PROSPECTUS["use_filter"], PROSPECTUS["tc_bps"], CORE_VERSION,
+                    data_source)
 except Exception as e:
-    st.error(f"Could not download data from Yahoo Finance: {e}. Please reload the page in a minute.")
+    st.error(f"Could not download data from Yahoo Finance: {e}")
+    if st.button("Try again", type="primary"):
+        load_live.clear()
+        st.rerun()
     st.stop()
+if data_source != "live":
+    st.warning(f"Yahoo Finance is not responding right now, so this page uses the emergency copy of the same "
+               f"data saved on {data_source.split()[-1]} (see data/prices_snapshot.csv in the repository). "
+               "Reload the page later for live data. The notebook always downloads live data.", icon="⚠️")
 
 series, stats = series_of(out), stats_of(out)
 stats_p = stats_of(out_p)
@@ -185,7 +210,8 @@ def add_prospectus_line(fig, y):
                                  line=dict(color="#7fa7cf", width=1.6, dash="dash")))
 
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["Performance", "Drawdowns", "How it works", "Allocation", "Calendar years"])
+tab1, tab2, tab3, tab6, tab7, tab4, tab5 = st.tabs(["Performance", "Drawdowns", "How it works", "Month by month",
+                                                   "Trade log", "Allocation", "Calendar years"])
 
 with tab1:
     fig = go.Figure()
@@ -268,6 +294,65 @@ with tab5:
     for k in [STRATEGY_NAME, STATIC_NAME, BENCHMARK_NAME]:
         fig.add_trace(go.Bar(x=cal.index.astype(str), y=cal[k], name=k, marker_color=COLORS[k]))
     st.plotly_chart(base_layout(fig, "Calendar-year returns", pct=True, barmode="group"), width="stretch")
+
+trades = core.trade_log(out["weights"], prices, ma_window) if use_filter else core.trade_log(
+    out["weights"].iloc[:0], prices, ma_window)
+
+with tab6:
+    st.markdown("Pick a month-end and check the rule by hand: each ETF's price against its moving average, the "
+                "decision for the next month, and what happened in that month.")
+    decisions = list(prices.index[(prices.index >= start_date) & (prices.index < prices.index[-1])])
+    labels = [d.strftime("%b %Y") for d in decisions]
+    st.session_state.setdefault("inspect_month", labels[-1])
+    b1, b2, b3 = st.columns([1, 6, 1], vertical_alignment="bottom")
+
+    def step(k):
+        i = labels.index(st.session_state.inspect_month)
+        st.session_state.inspect_month = labels[min(max(i + k, 0), len(labels) - 1)]
+
+    b1.button("◀ Previous", on_click=step, args=(-1,), width="stretch")
+    b2.select_slider("Decision taken at the close of", options=labels, key="inspect_month")
+    b3.button("Next ▶", on_click=step, args=(1,), width="stretch")
+    decided = decisions[labels.index(st.session_state.inspect_month)]
+    nxt = prices.index[prices.index.get_loc(decided) + 1]
+    tab = core.signal_table(prices, out["weights"], ma_window, decided)
+    if not use_filter:
+        st.info("The trend filter is off: every ETF is held at 25% whatever the signal says.")
+    shown = pd.DataFrame({
+        "Price": tab["price"].map(lambda v: f"{v:,.2f}"),
+        f"{ma_window}-month average": tab["moving average"].map(lambda v: f"{v:,.2f}"),
+        "Price vs average": tab["price vs average"].map(lambda v: f"{v:+.1%}"),
+        "Signal": tab["signal"],
+        f"Weight in {nxt:%b %Y}": tab["weight next month"].map(lambda v: "" if pd.isna(v) else f"{v:.0%}"),
+        f"ETF return in {nxt:%b %Y}": tab["ETF return next month"].map(lambda v: f"{v:+.1%}"),
+    })
+    st.dataframe(shown, width="stretch")
+    cash_next = 1 - tab["weight next month"].sum()
+    st.caption(f"Held in T-bills during {nxt:%b %Y}: {cash_next:.0%}, earning {rf_ret.get(nxt, np.nan):.2%} that "
+               f"month. Strategy return in {nxt:%b %Y}: {out['strategy']['net'].get(nxt, np.nan):+.2%} "
+               f"(60/40: {out['benchmark']['net'].get(nxt, np.nan):+.2%}). Prices are adjusted month-end closes.")
+
+with tab7:
+    if trades.empty:
+        st.info("No trades: with the filter off the portfolio only rebalances back to 25% each month.")
+    else:
+        n_years = len(out["weights"]) / PERIODS_PER_YEAR
+        sells = int(trades["action"].str.startswith("Sell").sum())
+        st.markdown(f"**{len(trades)} switches** in {n_years:.0f} years ({len(trades) / n_years:.1f} a year): "
+                    f"{sells} moves to T-bills and {len(trades) - sells} moves back. Each switch trades 25% of the "
+                    f"portfolio and costs {tc_bps} bp on that amount.")
+        etf = st.multiselect("ETFs", list(BASE_WEIGHTS), default=list(BASE_WEIGHTS))
+        log = trades[trades["ETF"].isin(etf)].iloc[::-1]
+        st.dataframe(pd.DataFrame({
+            "Decided at": log["decided at"].dt.strftime("%b %Y"),
+            "Holding month": log["holding month"].dt.strftime("%b %Y"),
+            "ETF": log["ETF"], "Action": log["action"],
+            "Price": log["price"].map(lambda v: f"{v:,.2f}"),
+            "Moving average": log["moving average"].map(lambda v: f"{v:,.2f}"),
+            "Price vs average": log["price vs average"].map(lambda v: f"{v:+.1%}"),
+        }), hide_index=True, width="stretch", height=420)
+        st.download_button("⬇ Trade log (CSV)", trades.to_csv(index=False).encode(),
+                           file_name=f"trade_log_ma{ma_window}.csv", mime="text/csv")
 
 # ---- Performance table -----------------------------------------------------------
 st.subheader("Performance measures")

@@ -218,3 +218,36 @@ def calendar_returns(r):
     """Compounded return per calendar year."""
     return (1 + r).groupby(r.index.year).prod() - 1
 
+
+def trade_log(weights, prices, window):
+    """Every switch of the trend filter: an ETF moved to T-bills (sell) or back into the portfolio (buy).
+    The decision is taken at the month-end before the holding month, using that month-end's price and
+    moving average. The initial purchase is not listed."""
+    sma = prices.rolling(window).mean()
+    held = (weights > 0).astype(int)
+    rows = []
+    for asset in held.columns:
+        change = held[asset].diff()
+        for when in change.index[change.fillna(0) != 0]:
+            decided = prices.index[prices.index.get_loc(when) - 1]
+            p, m = prices.loc[decided, asset], sma.loc[decided, asset]
+            rows.append({"decided at": decided, "holding month": when, "ETF": asset,
+                         "action": "Buy (back above average)" if change[when] > 0 else "Sell (below average)",
+                         "price": p, "moving average": m, "price vs average": p / m - 1})
+    cols = ["decided at", "holding month", "ETF", "action", "price", "moving average", "price vs average"]
+    return pd.DataFrame(rows, columns=cols).sort_values(["decided at", "ETF"]).reset_index(drop=True)
+
+
+def signal_table(prices, weights, window, decided):
+    """What the rule saw at month-end `decided` and what happened in the following month."""
+    sma = prices.rolling(window).mean()
+    i = prices.index.get_loc(decided)
+    nxt = prices.index[i + 1]
+    held = weights.loc[nxt] if nxt in weights.index else pd.Series(np.nan, index=prices.columns)
+    return pd.DataFrame({
+        "price": prices.loc[decided], "moving average": sma.loc[decided],
+        "price vs average": prices.loc[decided] / sma.loc[decided] - 1,
+        "signal": np.where(prices.loc[decided] > sma.loc[decided], "above: hold", "below: T-bills"),
+        "weight next month": held, "ETF return next month": prices.loc[nxt] / prices.loc[decided] - 1,
+    })
+
