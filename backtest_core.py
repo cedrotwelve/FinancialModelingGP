@@ -289,3 +289,39 @@ def relative_stats(r, rf, others, ppy=12):
                              "Info. ratio (TE-based)": st["Info. ratio (TE-based)"]}
     return pd.DataFrame(out)
 
+
+ROBUSTNESS_ROWS = ["Avg. return (ann.)", "Volatility (ann.)", "Sharpe ratio (ann.)", "Max drawdown",
+                   "Worst 12-month return", "Alpha (ann.)", "Information ratio", "Annual turnover"]
+
+
+def window_sensitivity(prices, rf, base_weights, bench_weights, windows, tc_bps, rebalance="M", start=None, ppy=12):
+    """The strategy with each moving-average window (all portfolios net of tc_bps), plus the unfiltered mix."""
+    cols = {}
+    for m in list(windows) + [None]:
+        o = run_all(prices, rf, base_weights, bench_weights, m or 10, m is not None, tc_bps, tc_bps, rebalance, start)
+        st = perf_stats(o["strategy"]["net"], o["rf"], o["benchmark"]["net"], ppy)
+        st["Annual turnover"] = o["strategy"]["turnover"].iloc[1:].mean() * ppy
+        cols["No filter" if m is None else f"{m} months"] = st
+    return pd.DataFrame(cols).loc[ROBUSTNESS_ROWS]
+
+
+def breakeven_cost(prices, rf, base_weights, bench_weights, ma_window, versus="static", rebalance="M",
+                   start=None, hi=300.0, ppy=12):
+    """Trading cost in bp (paid by every portfolio) at which the strategy's Sharpe ratio falls to that of the
+    static mix (versus="static") or of the benchmark (versus="benchmark"). Found by bisection.
+    Returns 0 if the strategy is already behind at 0 bp and None if it is still ahead at `hi` bp."""
+    def gap(c):
+        o = run_all(prices, rf, base_weights, bench_weights, ma_window, True, c, c, rebalance, start)
+        s_ = perf_stats(o["strategy"]["net"], o["rf"], None, ppy)["Sharpe ratio (ann.)"]
+        b_ = perf_stats(o[versus]["net"], o["rf"], None, ppy)["Sharpe ratio (ann.)"]
+        return s_ - b_
+    lo, up = 0.0, float(hi)
+    if gap(lo) <= 0:
+        return 0.0
+    if gap(up) > 0:
+        return None
+    for _ in range(12):                      # precision: hi / 2**12, about 0.07 bp
+        mid = (lo + up) / 2
+        lo, up = (mid, up) if gap(mid) > 0 else (lo, mid)
+    return (lo + up) / 2
+

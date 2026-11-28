@@ -88,6 +88,20 @@ def compute(ma_window, use_filter, tc_bps, core_version, data_source):
                         tc_bps, tc_bps, REBALANCE, START, ref_weights=REF_WEIGHTS)   # same costs for all
 
 
+@st.cache_data(show_spinner="Running the backtest for every moving-average window ...")
+def robustness(tc_bps, core_version, data_source):
+    prices, rf_ret, _ = load_data()
+    return core.window_sensitivity(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, range(2, 13), tc_bps,
+                                   REBALANCE, START, PERIODS_PER_YEAR)
+
+
+@st.cache_data(show_spinner="Finding the breakeven trading cost ...")
+def breakevens(ma_window, core_version, data_source):
+    prices, rf_ret, _ = load_data()
+    return tuple(core.breakeven_cost(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, v, REBALANCE, START)
+                 for v in ("static", "benchmark"))
+
+
 def series_of(out):
     return {STRATEGY_NAME: out["strategy"]["net"], STATIC_NAME: out["static"]["net"],
             BENCHMARK_NAME: out["benchmark"]["net"], REF_NAME: out["reference"]["net"]}
@@ -210,9 +224,9 @@ def add_prospectus_line(fig, y):
                                  line=dict(color="#7fa7cf", width=1.6, dash="dash")))
 
 
-tab1, tab2, tab8, tab3, tab6, tab7, tab4, tab5 = st.tabs(["Performance", "Drawdowns", "Stress tests", "How it works",
-                                                         "Month by month", "Trade log", "Allocation",
-                                                         "Calendar years"])
+tab1, tab2, tab8, tab9, tab3, tab6, tab7, tab4, tab5 = st.tabs(
+    ["Performance", "Drawdowns", "Stress tests", "Robustness", "How it works", "Month by month", "Trade log",
+     "Allocation", "Calendar years"])
 
 with tab1:
     fig = go.Figure()
@@ -371,6 +385,35 @@ with tab8:
     st.plotly_chart(fig, width="stretch")
     table = stress[order].assign(**{"Strategy − static": stress[STRATEGY_NAME] - stress[STATIC_NAME]})
     st.dataframe(table.apply(lambda col: col.map(lambda v: f"{v:+.1%}")), width="stretch")
+
+with tab9:
+    st.markdown("Does the result depend on the exact 10-month window, and how much trading cost can the strategy "
+                f"bear? Every portfolio pays the cost set in the sidebar ({tc_bps} bp).")
+    rob = robustness(tc_bps, CORE_VERSION, data_source)
+    win = [c for c in rob.columns if c != "No filter"]
+    xs = [int(c.split()[0]) for c in win]
+    c1, c2 = st.columns(2)
+    for col, metric, pct in [(c1, "Sharpe ratio (ann.)", False), (c2, "Max drawdown", True)]:
+        fig = go.Figure(go.Bar(x=xs, y=rob.loc[metric, win].astype(float), name="Strategy",
+                               marker_color=[COLORS[STRATEGY_NAME] if (use_filter and m == ma_window) else "#9ab7d3"
+                                             for m in xs],
+                               hovertemplate="%{x} months: %{y:" + (".1%" if pct else ".2f") + "}<extra></extra>"))
+        for ref_name, dash in [(STATIC_NAME, "dash"), (BENCHMARK_NAME, "dot")]:
+            fig.add_hline(y=stats.loc[metric, ref_name], line=dict(color=COLORS[ref_name], dash=dash, width=2),
+                          annotation_text=ref_name.split(" (")[0], annotation_position="top left")
+        fig = base_layout(fig, metric, height=340, pct=pct, xaxis_title="Moving-average window (months)")
+        fig.update_xaxes(dtick=1); fig.update_layout(hovermode="closest", showlegend=False)
+        col.plotly_chart(fig, width="stretch")
+    st.dataframe(core.format_table(rob).T, width="stretch")
+    if use_filter:
+        be_s, be_b = breakevens(ma_window, CORE_VERSION, data_source)
+        txt = lambda v: "more than 300 bp" if v is None else f"{v:.0f} bp"
+        st.markdown(f"**Breakeven trading cost** ({ma_window}-month window): the strategy keeps a higher Sharpe ratio "
+                    f"than the static mix up to **{txt(be_s)}** and than the 60/40 up to **{txt(be_b)}** per unit "
+                    f"of turnover, with every portfolio paying the same cost. The prospectus assumes "
+                    f"{PROSPECTUS['tc_bps']} bp.")
+    else:
+        st.info("Turn the trend filter on to see the breakeven trading cost.")
 
 # ---- Performance table -----------------------------------------------------------
 st.subheader("Performance measures")
