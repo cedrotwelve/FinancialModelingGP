@@ -140,15 +140,18 @@ def run_backtest(prices, weight_fn, rebalance="M", tc_bps=0.0, rf=None, start=No
 
 
 def run_all(prices, rf, base_weights, bench_weights, ma_window=10, use_filter=True,
-            tc_bps=10.0, bench_tc_bps=0.0, rebalance="M", start=None, ref_weights=None):
+            tc_bps=10.0, bench_tc_bps=None, rebalance="M", start=None, ref_weights=None):
     """Runs the strategy, the unfiltered static mix, the benchmark and (optionally) a reference
-    portfolio on the same sample. Benchmark and reference are shown gross of costs.
+    portfolio on the same sample. By default all portfolios pay the same trading cost (tc_bps);
+    bench_tc_bps sets a different cost for the benchmark and the reference.
     This is the single entry point used by both the notebook and the Streamlit app."""
     if use_filter and start is not None:
         n_hist = int(prices.index.searchsorted(pd.Timestamp(start)))   # month-ends up to the first decision
         if n_hist < ma_window:
             raise ValueError(f"A {ma_window}-month moving average needs {ma_window} month-ends before {start}, "
                              f"but the data have {n_hist}. Start the download earlier or shorten the window.")
+    if bench_tc_bps is None:
+        bench_tc_bps = tc_bps
     strat, weights = run_backtest(prices, make_trend_rule(base_weights, ma_window, use_filter),
                                   rebalance, tc_bps, rf, start)
     static, _ = run_backtest(prices, make_trend_rule(base_weights, ma_window, False),
@@ -186,9 +189,9 @@ def perf_stats(r, rf, bench=None, ppy=12):
             "Alpha (ann.)":             alpha * ppy,
             "Alpha t-stat":             fit.tvalues[0],
             "R-squared":                fit.rsquared,
-            "Info. ratio (regression)": alpha / sigma_eps * np.sqrt(ppy),
+            "Information ratio":        alpha / sigma_eps * np.sqrt(ppy),      # headline: alpha / sigma(eps)
             "Tracking error (ann.)":    active.std() * np.sqrt(ppy),
-            "Info. ratio (TE)":         active.mean() * ppy / (active.std() * np.sqrt(ppy)),
+            "Info. ratio (TE-based)":   active.mean() * ppy / (active.std() * np.sqrt(ppy)),  # for completeness
         })
     return pd.Series(out)
 

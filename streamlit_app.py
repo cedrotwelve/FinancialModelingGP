@@ -27,7 +27,6 @@ REF_WEIGHTS   = {"SPY": 1.00}                # reference only: US equities alone
 RF_TICKER     = "^IRX"
 DATA_START, START, END = "2005-01-01", "2006-01-01", "2025-12-31"
 REBALANCE     = "M"
-BENCH_TC_BPS  = 0
 PERIODS_PER_YEAR = 12
 CLIENT_PAIN_DD = 0.40
 PROSPECTUS = {"use_filter": True, "ma_window": 10, "tc_bps": 10}   # settings used in the prospectus
@@ -69,7 +68,7 @@ def load_data():
 def compute(ma_window, use_filter, tc_bps, core_version):
     prices, rf_ret = load_data()
     return core.run_all(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, use_filter,
-                        tc_bps, BENCH_TC_BPS, REBALANCE, START, ref_weights=REF_WEIGHTS)
+                        tc_bps, tc_bps, REBALANCE, START, ref_weights=REF_WEIGHTS)   # same costs for all
 
 
 def series_of(out):
@@ -104,8 +103,7 @@ st.sidebar.slider("Moving-average window (months)", 2, 12, key="ma_window",
                   help="An ETF priced below its moving average at month-end is held in T-bills next month. "
                        "Maximum 12: prices start in 2005.")
 st.sidebar.slider("Transaction cost (bp per unit of turnover)", 0, 50, key="tc_bps",
-                  help="Applied to the strategy and the static mix. The 60/40 benchmark and the S&P 500 are "
-                       "shown gross of costs.")
+                  help="Applied to every portfolio: the strategy, the static mix, the 60/40 benchmark and the S&P 500.")
 use_filter, ma_window, tc_bps = st.session_state.use_filter, st.session_state.ma_window, st.session_state.tc_bps
 is_default = (use_filter, ma_window, tc_bps) == tuple(PROSPECTUS.values())
 st.sidebar.button("↺ Reset to prospectus settings", on_click=reset_to_prospectus,
@@ -274,10 +272,10 @@ with tab5:
 # ---- Performance table -----------------------------------------------------------
 st.subheader("Performance measures")
 st.dataframe(core.format_table(stats), width="stretch", height=35 * (len(stats) + 1) + 3)   # all rows visible
-st.caption("Monthly simple returns, Jan 2006 – Dec 2025. Strategy and static mix net of the chosen cost; "
-           "60/40 benchmark and S&P 500 reference gross. Sharpe, alpha and information ratio use excess "
+st.caption("Monthly simple returns, Jan 2006 – Dec 2025. All portfolios net of the chosen trading cost. Sharpe, alpha and information ratio use excess "
            "returns over the 3-month T-bill (^IRX). Alpha and beta from an OLS regression on the 60/40 excess "
-           "return; beta is not annualized. Means ×12, volatilities ×√12. Blank cells: the 60/40 is the "
+           "return; beta is not annualized. Information ratio = alpha / residual volatility (the tracking-error "
+           "version is shown for completeness). Means ×12, volatilities ×√12. Blank cells: the 60/40 is the "
            "benchmark, so its beta is 1 and its alpha 0 by definition and the information ratio is not "
            "defined; the S&P 500 is shown for reference only, without regression measures.")
 
@@ -300,7 +298,7 @@ with st.expander("Method, data and limitations"):
 - **Data:** Yahoo Finance via `yfinance`, daily prices adjusted for splits and dividends, reduced to month-end
   prices. Cash and risk-free: `^IRX` at month-end *t*, earned during month *t+1*.
 - **No look-ahead:** the signal uses prices up to month-end *t* only and is applied to the return of month *t+1*.
-- **Costs:** {tc_bps} bp per unit of turnover; the initial purchase is included; cash is held at no cost.
+- **Costs:** {tc_bps} bp per unit of turnover for every portfolio; the initial purchase is included; cash is held at no cost.
 - **Limitations:** a backtest is not a forecast. The moving-average window was popularized after studying past
   data; four US-listed ETFs only; returns in USD (a European investor would hold UCITS versions and carry
   EUR/USD risk); taxes and fund-level differences are ignored.
