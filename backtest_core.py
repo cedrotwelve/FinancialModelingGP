@@ -51,9 +51,11 @@ def rf_from_irx(irx_pct, periods_per_year=12):
     return ((1 + y) ** (1 / periods_per_year) - 1).shift(1).rename("rf")
 
 
-def download_cpi(start, end, series="CPIAUCSL", retries=3, pause=5):
+def download_cpi(start, end, series="CPIAUCSL", retries=3, pause=5, return_filled=False):
     """US consumer price index (FRED, monthly, seasonally adjusted), relabelled at month-end.
-    Used only to measure results after inflation; it never enters an investment decision."""
+    Used only to measure results after inflation; it never enters an investment decision.
+    Months missing in FRED (October 2025 had no release, during the US government shutdown) are filled
+    by geometric interpolation between the neighbouring months, which splits the inflation evenly."""
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}&coed={end}"
     for attempt in range(retries):
         try:
@@ -64,9 +66,29 @@ def download_cpi(start, end, series="CPIAUCSL", retries=3, pause=5):
                 raise RuntimeError(f"FRED did not return {series}: {e}. Re-run the cell.")
             time.sleep(pause)
     cpi = pd.to_numeric(cpi, errors="coerce").dropna()
-    cpi.index = cpi.index.to_period("M").to_timestamp(how="end").normalize()
+    months = pd.period_range(cpi.index[0], cpi.index[-1], freq="M")
+    cpi.index = cpi.index.to_period("M")
+    cpi = cpi.reindex(months)
+    filled = [str(m) for m in cpi.index[cpi.isna()]]
+    cpi = np.exp(np.log(cpi).interpolate())                  # geometric interpolation of missing months
+    cpi.index = cpi.index.to_timestamp(how="end").normalize()
     cpi.index.name = "date"
-    return cpi.rename("CPI")
+    cpi = cpi.rename("CPI")
+    return (cpi, filled) if return_filled else cpi
+
+
+def data_fingerprint(prices, irx, cpi, start, window=10):
+    """Short code identifying the information that drives the results: every month-end trend signal
+    (price above or below its `window`-month average) plus the T-bill yield and CPI at their published precision.
+    Yahoo's adjusted prices differ by about one millionth from one download to the next. That noise flips no
+    signal and changes no reported number, so it leaves the code unchanged. A revision that flips a signal,
+    or a change in the T-bill or CPI series, changes the code."""
+    import hashlib
+    first = prices.index[prices.index.searchsorted(pd.Timestamp(start)) - 1]
+    signals = (prices > prices.rolling(window).mean()).loc[first:].astype(int)
+    irx, cpi = irx.reindex(prices.index).rename("IRX"), cpi.reindex(prices.index).rename("CPI")
+    text = signals.to_csv() + irx.round(3).to_csv() + cpi.round(3).to_csv()
+    return hashlib.sha256(text.encode()).hexdigest()[:10]
 
 
 def make_fixed_rule(weights):
@@ -268,6 +290,15 @@ def signal_table(prices, weights, window, decided):
         "signal": np.where(prices.loc[decided] > sma.loc[decided], "above: hold", "below: T-bills"),
         "weight next month": held, "ETF return next month": prices.loc[nxt] / prices.loc[decided] - 1,
     })
+
+
+def near_threshold(prices, window, start, band=0.005):
+    """Number of decisions (ETF x month-end) in which the price was within `band` of its moving average.
+    These signals can flip after small revisions of Yahoo's adjusted prices."""
+    gap = (prices / prices.rolling(window).mean() - 1)
+    first = prices.index[prices.index.searchsorted(pd.Timestamp(start)) - 1]
+    gap = gap.loc[first:].iloc[:-1]                      # decision dates only
+    return int((gap.abs() < band).sum().sum()), int(gap.notna().sum().sum())
 
 
 STRESS_PERIODS = {   # (first, last) month of returns, both included

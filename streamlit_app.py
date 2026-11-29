@@ -65,39 +65,45 @@ SNAPSHOT = Path(__file__).parent / "data" / "prices_snapshot.csv"   # emergency 
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading monthly prices from Yahoo Finance ...")
 def load_live():
     raw = core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
-    return raw.join(core.download_cpi(DATA_START, END), how="left")        # US CPI from FRED
+    raw = raw.join(core.download_cpi(DATA_START, END), how="left")         # US CPI from FRED
+    return raw, pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
 
 
 def load_data():
     """Live Yahoo Finance data. Only if that download fails, the emergency copy saved in the repository.
     Failures are not cached, so the app goes back to live data as soon as Yahoo answers again."""
     try:
-        raw, source = load_live(), "live"
+        raw, when = load_live()
+        source = "live"
     except Exception as live_error:
         if not SNAPSHOT.exists():
             raise live_error
         raw = pd.read_csv(SNAPSHOT, index_col=0, parse_dates=True, comment="#")
         with open(SNAPSHOT) as f:
-            source = "snapshot " + f.readline().split("saved")[-1].strip()
+            when = f.readline().split("saved")[-1].strip()
+        source = "snapshot"
+    fingerprint = core.data_fingerprint(raw[list(BASE_WEIGHTS)], raw[RF_TICKER], raw["CPI"], START,
+                                        PROSPECTUS["ma_window"])
+    # the source string includes the fingerprint, so cached results are recomputed if the data change
     return (raw[list(BASE_WEIGHTS)], core.rf_from_irx(raw[RF_TICKER], PERIODS_PER_YEAR),
-            raw["CPI"].pct_change(), source)
+            raw["CPI"].pct_change(), f"{source} {fingerprint} {when}")
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
 def compute(ma_window, use_filter, tc_bps, core_version, data_source):
     prices, rf_ret, _, _ = load_data()
     return core.run_all(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, use_filter,
                         tc_bps, tc_bps, REBALANCE, START, ref_weights=REF_WEIGHTS)   # same costs for all
 
 
-@st.cache_data(show_spinner="Running the backtest for every moving-average window ...")
+@st.cache_data(ttl=24 * 3600, show_spinner="Running the backtest for every moving-average window ...")
 def robustness(tc_bps, core_version, data_source):
     prices, rf_ret, _, _ = load_data()
     return core.window_sensitivity(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, range(2, 13), tc_bps,
                                    REBALANCE, START, PERIODS_PER_YEAR)
 
 
-@st.cache_data(show_spinner="Finding the breakeven trading cost ...")
+@st.cache_data(ttl=24 * 3600, show_spinner="Finding the breakeven trading cost ...")
 def breakevens(ma_window, core_version, data_source):
     prices, rf_ret, _, _ = load_data()
     return tuple(core.breakeven_cost(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, v, REBALANCE, START)
@@ -165,9 +171,10 @@ except Exception as e:
         load_live.clear()
         st.rerun()
     st.stop()
-if data_source != "live":
+data_kind, data_fp, data_when = data_source.split(" ", 2)
+if data_kind != "live":
     st.warning(f"Yahoo Finance or FRED is not responding right now, so this page uses the emergency copy of the same "
-               f"data saved on {data_source.split()[-1]} (see data/prices_snapshot.csv in the repository). "
+               f"data saved on {data_when} (see data/prices_snapshot.csv in the repository). "
                "Reload the page later for live data. The notebook always downloads live data.", icon="⚠️")
 
 series, stats = series_of(out), stats_of(out)
@@ -479,6 +486,15 @@ d1.download_button("⬇ Monthly returns and weights (CSV)", monthly.to_csv().enc
 d2.download_button("⬇ Performance measures (CSV)", stats.to_csv().encode(),
                    file_name=f"performance_{tag}.csv", mime="text/csv", width="stretch")
 
+n_near, n_dec = core.near_threshold(prices, ma_window, START)
+with st.expander("Verification: data and consistency with the notebook"):
+    st.markdown(f"""
+- **Data source:** {"live download from Yahoo Finance and FRED" if data_kind == "live" else "emergency copy (Yahoo or FRED not responding)"}, {data_when}.
+- **Data fingerprint:** `{data_fp}`. It summarizes everything that drives the results: all trend signals at the prospectus window plus the T-bill and CPI series. Tiny rounding noise between Yahoo downloads does not change it. The notebook prints the same code in Section 2 and in its verification summary. If the two codes match, the app reproduces the notebook's numbers with the prospectus settings.
+- **Why the data matter:** in {n_near} of {n_dec} decisions ({n_near / n_dec:.1%}) a price was within 0.5% of its moving average. Small revisions of Yahoo's adjusted prices can flip these signals and move the results slightly. A different fingerprint means the data were revised and explains such differences.
+- **Same code:** every number comes from `backtest_core.py`, which contains the same functions as the notebook.
+""")
+
 with st.expander("Method, data and limitations"):
     st.markdown(f"""
 - **Data:** Yahoo Finance via `yfinance`, daily prices adjusted for splits and dividends, reduced to month-end
@@ -489,5 +505,5 @@ with st.expander("Method, data and limitations"):
   data; four US-listed ETFs only; returns in USD (a European investor would hold UCITS versions and carry
   EUR/USD risk); taxes and fund-level differences are ignored.
 """)
-st.caption(f"Educational project for 2270 Financial Modeling · [Source code]({GITHUB_URL}) · "
+st.caption(f"Data fingerprint `{data_fp}` · Educational project for 2270 Financial Modeling · [Source code]({GITHUB_URL}) · "
            f"[Notebook in Colab]({COLAB_URL}) · Not investment advice.")
