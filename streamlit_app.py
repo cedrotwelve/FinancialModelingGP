@@ -29,7 +29,7 @@ RF_TICKER     = "^IRX"
 DATA_START, START, END = "2005-01-01", "2006-01-01", "2025-12-31"
 REBALANCE     = "M"
 PERIODS_PER_YEAR = 12
-CLIENT_PAIN_DD = 0.40
+CLIENT_PAIN_DD = 0.20              # the client would sell in panic after a ~20% fall (prospectus)
 PROSPECTUS = {"use_filter": True, "ma_window": 10, "tc_bps": 10}   # settings used in the prospectus
 
 STRATEGY_NAME  = "Trend-filtered 4-ETF"
@@ -152,7 +152,7 @@ st.sidebar.caption("✅ Prospectus settings: the numbers match the prospectus an
                         "line in the charts for comparison.")
 st.sidebar.divider()
 st.sidebar.markdown("**Who is this for?**  \nA cautious retail investor aged 50–60, saving for retirement over "
-                    "5–10 years, who wants to beat inflation but would sell in panic after a 40% fall.")
+                    "5–10 years, who wants to beat inflation but would sell in panic after a 20% fall.")
 
 # ---- Header --------------------------------------------------------------------
 st.title("Trend-filtered multi-asset ETF portfolio")
