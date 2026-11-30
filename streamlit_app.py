@@ -141,7 +141,7 @@ st.sidebar.slider("Moving-average window (months)", 2, 12, key="ma_window",
                   disabled=not st.session_state.use_filter,
                   help="An ETF priced below its moving average at month-end is held in T-bills next month. "
                        "Maximum 12: prices start in 2005.")
-st.sidebar.slider("Transaction cost (bp per unit of turnover)", 0, 50, key="tc_bps",
+st.sidebar.slider("Transaction cost (bp per unit of turnover)", 0, 100, step=5, key="tc_bps",
                   help="Applied to every portfolio: the strategy, the static mix, the 60/40 benchmark and the S&P 500.")
 use_filter, ma_window, tc_bps = st.session_state.use_filter, st.session_state.ma_window, st.session_state.tc_bps
 is_default = (use_filter, ma_window, tc_bps) == tuple(PROSPECTUS.values())
