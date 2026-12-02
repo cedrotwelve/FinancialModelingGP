@@ -37,9 +37,9 @@ STATIC_NAME    = "Static 25% mix (no filter)"
 BENCHMARK_NAME = "60/40 SPY/IEF"
 REF_NAME       = "S&P 500 (SPY)"
 PROSPECTUS_NAME = "Strategy, prospectus settings"
-COLORS = {STRATEGY_NAME: "#E42313", STATIC_NAME: "#8C8C8C", BENCHMARK_NAME: "#111111", REF_NAME: "#BDBDBD"}
+COLORS = {STRATEGY_NAME: "#E42313", STATIC_NAME: "#009BD0", BENCHMARK_NAME: "#033F85", REF_NAME: "#8A94A0"}
 DASH   = {REF_NAME: "dot"}
-ASSET_COLORS = {"SPY": "#111111", "EFA": "#6B6B6B", "IEF": "#B5B5B5", "GLD": "#E42313"}
+ASSET_COLORS = {"SPY": "#541C65", "EFA": "#A58BC2", "IEF": "#2E7D6B", "GLD": "#C9A227"}
 ASSET_LABELS = {"SPY": "SPY · US equities", "EFA": "EFA · developed ex-US equities",
                 "IEF": "IEF · 7–10y US Treasuries", "GLD": "GLD · gold"}
 GITHUB_URL = "https://github.com/cedrotwelve/FinancialModelingGP"
@@ -303,7 +303,7 @@ with tab4:
     fig = go.Figure()
     for a in w.columns:
         fig.add_trace(go.Bar(x=w.index, y=w[a], name=a, marker_color=ASSET_COLORS[a]))
-    fig.add_trace(go.Bar(x=w.index, y=cash_w, name="T-bills (cash)", marker_color="#EDEDED"))
+    fig.add_trace(go.Bar(x=w.index, y=cash_w, name="T-bills (cash)", marker_color="#E3E3E3"))
     st.plotly_chart(base_layout(fig, "Weights held during each month", pct=True, barmode="stack", bargap=0),
                     width="stretch")
     st.caption(f"Average cash weight: {cash_w.mean():.0%} · annual turnover: "
@@ -401,7 +401,7 @@ with tab9:
     c1, c2 = st.columns(2)
     for col, metric, pct in [(c1, "Sharpe ratio (ann.)", False), (c2, "Max drawdown", True)]:
         fig = go.Figure(go.Bar(x=xs, y=rob.loc[metric, win].astype(float), name="Strategy",
-                               marker_color=[COLORS[STRATEGY_NAME] if (use_filter and m == ma_window) else "#D9D9D9"
+                               marker_color=[COLORS[STRATEGY_NAME] if (use_filter and m == ma_window) else "#F2B3AD"
                                              for m in xs],
                                hovertemplate="%{x} months: %{y:" + (".1%" if pct else ".2f") + "}<extra></extra>"))
         for ref_name, dash in [(STATIC_NAME, "dash"), (BENCHMARK_NAME, "dot")]:
