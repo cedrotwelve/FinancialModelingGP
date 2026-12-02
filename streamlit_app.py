@@ -37,9 +37,9 @@ STATIC_NAME    = "Static 25% mix (no filter)"
 BENCHMARK_NAME = "60/40 SPY/IEF"
 REF_NAME       = "S&P 500 (SPY)"
 PROSPECTUS_NAME = "Strategy, prospectus settings"
-COLORS = {STRATEGY_NAME: "#1f4e79", STATIC_NAME: "#e07b39", BENCHMARK_NAME: "#2b2b2b", REF_NAME: "#9aa0a6"}
+COLORS = {STRATEGY_NAME: "#E42313", STATIC_NAME: "#8C8C8C", BENCHMARK_NAME: "#111111", REF_NAME: "#BDBDBD"}
 DASH   = {REF_NAME: "dot"}
-ASSET_COLORS = {"SPY": "#1f4e79", "EFA": "#3a8d5c", "IEF": "#7b5ea7", "GLD": "#c9a227"}
+ASSET_COLORS = {"SPY": "#111111", "EFA": "#6B6B6B", "IEF": "#B5B5B5", "GLD": "#E42313"}
 ASSET_LABELS = {"SPY": "SPY · US equities", "EFA": "EFA · developed ex-US equities",
                 "IEF": "IEF · 7–10y US Treasuries", "GLD": "GLD · gold"}
 GITHUB_URL = "https://github.com/cedrotwelve/FinancialModelingGP"
@@ -47,15 +47,6 @@ COLAB_URL = ("https://colab.research.google.com/github/cedrotwelve/FinancialMode
              "FM_trend_portfolio.ipynb")
 
 st.set_page_config(page_title="Trend-filtered ETF portfolio", page_icon="📈", layout="wide")
-st.markdown("""
-<style>
-.block-container {padding-top: 2.2rem; max-width: 1250px;}
-div[data-testid="stMetric"] {background: #f2f5f9; border-radius: 10px; padding: 12px 16px;}
-.plain-words {background: #f2f5f9; border-left: 4px solid #1f4e79; border-radius: 6px;
-              padding: 14px 18px; margin: 6px 0 18px 0; line-height: 1.6;}
-.subtitle {color: #566573; font-size: 1.05rem; margin-top: -0.6rem;}
-</style>
-""", unsafe_allow_html=True)
 
 
 # ---- Data and calculations (cached) ---------------------------------------------
@@ -134,6 +125,9 @@ for k, v in PROSPECTUS.items():
 def reset_to_prospectus():
     st.session_state.update(PROSPECTUS)
 
+st.sidebar.markdown("**2270 Financial Modeling**")
+st.sidebar.caption("Nova SBE · Group BZ")
+st.sidebar.divider()
 st.sidebar.header("Assumptions")
 st.sidebar.toggle("Trend filter on", key="use_filter",
                   help="Off = hold the static 25% mix, rebalanced monthly.")
@@ -156,9 +150,9 @@ st.sidebar.markdown("**Who is this for?**  \nA cautious retail investor aged 50�
 
 # ---- Header --------------------------------------------------------------------
 st.title("Trend-filtered multi-asset ETF portfolio")
-st.markdown('<p class="subtitle">25% each in US equities, developed ex-US equities, US Treasuries and gold, '
-            'with a simple trend filter that moves an ETF to T-bills when its price falls below its '
-            'moving average. Monthly backtest, January 2006 – December 2025.</p>', unsafe_allow_html=True)
+st.markdown("25% each in US equities, developed ex-US equities, US Treasuries and gold, "
+            "with a simple trend filter that moves an ETF to T-bills when its price falls below its "
+            "moving average. Monthly backtest, January 2006 – December 2025.")
 
 try:
     prices, rf_ret, inflation, data_source = load_data()
@@ -195,25 +189,26 @@ position = ("well within" if mdd < CLIENT_PAIN_DD / 2 else "within" if mdd < CLI
 worst_year = cal[STRATEGY_NAME].idxmin()
 cash_txt = (f"On average {cash_w.mean():.0%} of the portfolio was held in T-bills." if use_filter
             else "Without the filter the portfolio is always fully invested.")
-st.markdown(f"""
-<div class="plain-words"><b>In plain words</b> ({setting_txt}): $1 invested at the end of {start_date:%B %Y}
-grew to <b>${cum[STRATEGY_NAME].iloc[-1]:.2f}</b> by {strat.index[-1]:%B %Y}, compared with
-${cum[BENCHMARK_NAME].iloc[-1]:.2f} for the 60/40 and ${cum[REF_NAME].iloc[-1]:.2f} for the S&amp;P 500.
-The largest fall from a previous peak was <b>{s['Max drawdown']:.0%}</b>, {position} the client's
-{CLIENT_PAIN_DD:.0%} pain threshold (60/40: {b['Max drawdown']:.0%}; S&amp;P 500: {r['Max drawdown']:.0%}).
+with st.container(border=True):          # "\\$" keeps the dollar sign literal (no LaTeX) in Streamlit markdown
+    st.markdown(f"""
+**In plain words** ({setting_txt}): \\$1 invested at the end of {start_date:%B %Y}
+grew to **\\${cum[STRATEGY_NAME].iloc[-1]:.2f}** by {strat.index[-1]:%B %Y}, compared with
+\\${cum[BENCHMARK_NAME].iloc[-1]:.2f} for the 60/40 and \\${cum[REF_NAME].iloc[-1]:.2f} for the S&P 500.
+The largest fall from a previous peak was **{s['Max drawdown']:.0%}**, {position} the client's
+{CLIENT_PAIN_DD:.0%} pain threshold (60/40: {b['Max drawdown']:.0%}; S&P 500: {r['Max drawdown']:.0%}).
 The worst calendar year was {worst_year} ({cal.loc[worst_year, STRATEGY_NAME]:.1%}). {cash_txt}
-After US inflation, the strategy grew by <b>{infl_tab.loc["Real CAGR", STRATEGY_NAME]:.1%} a year</b> (60/40: {infl_tab.loc["Real CAGR", BENCHMARK_NAME]:.1%}) and beat inflation in {infl_tab.loc["Years beating inflation", STRATEGY_NAME]:.0%} of calendar years.</div>
-""", unsafe_allow_html=True)
+After US inflation, the strategy grew by **{infl_tab.loc["Real CAGR", STRATEGY_NAME]:.1%} a year** (60/40: {infl_tab.loc["Real CAGR", BENCHMARK_NAME]:.1%}) and beat inflation in {infl_tab.loc["Years beating inflation", STRATEGY_NAME]:.0%} of calendar years.
+""")
 
 # ---- Headline numbers ----------------------------------------------------------
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("CAGR", f"{s['CAGR']:.2%}", f"{s['CAGR'] - b['CAGR']:+.2%} vs 60/40")
+c1.metric("CAGR", f"{s['CAGR']:.2%}", f"{s['CAGR'] - b['CAGR']:+.2%} vs 60/40", border=True)
 c2.metric("Volatility (ann.)", f"{s['Volatility (ann.)']:.2%}",
-          f"{s['Volatility (ann.)'] - b['Volatility (ann.)']:+.2%} vs 60/40", delta_color="inverse")
+          f"{s['Volatility (ann.)'] - b['Volatility (ann.)']:+.2%} vs 60/40", delta_color="inverse", border=True)
 c3.metric("Sharpe ratio", f"{s['Sharpe ratio (ann.)']:.2f}",
-          f"{s['Sharpe ratio (ann.)'] - b['Sharpe ratio (ann.)']:+.2f} vs 60/40")
+          f"{s['Sharpe ratio (ann.)'] - b['Sharpe ratio (ann.)']:+.2f} vs 60/40", border=True)
 c4.metric("Max drawdown", f"{s['Max drawdown']:.1%}",
-          f"{s['Max drawdown'] - b['Max drawdown']:+.1%} vs 60/40")
+          f"{s['Max drawdown'] - b['Max drawdown']:+.1%} vs 60/40", border=True)
 if not is_default:
     p = stats_p[STRATEGY_NAME]
     st.caption(f"With the prospectus settings: CAGR {p['CAGR']:.2%} · volatility {p['Volatility (ann.)']:.2%} · "
@@ -232,7 +227,7 @@ def base_layout(fig, title, height=440, pct=False, **kw):
 def add_prospectus_line(fig, y):
     if not is_default:
         fig.add_trace(go.Scatter(x=y.index, y=y, name=PROSPECTUS_NAME,
-                                 line=dict(color="#7fa7cf", width=1.6, dash="dash")))
+                                 line=dict(color="#F4A39B", width=1.6, dash="dash")))
 
 
 tab1, tab2, tab8, tab10, tab9, tab3, tab6, tab7, tab4, tab5 = st.tabs(
@@ -246,7 +241,7 @@ with tab1:
                                  line=dict(color=COLORS[k], dash=DASH.get(k, "solid"),
                                            width=3 if k == STRATEGY_NAME else 1.8)))
     add_prospectus_line(fig, cum_p)
-    fig.add_hline(y=1, line=dict(color="#b0b7bf", width=1))
+    fig.add_hline(y=1, line=dict(color="#D9D9D9", width=1))
     st.plotly_chart(base_layout(fig, f"Value of $1 invested at the end of {start_date:%b %Y}"), width="stretch")
 
 with tab2:
@@ -257,7 +252,7 @@ with tab2:
                                  line=dict(color=COLORS[k], dash=DASH.get(k, "solid"),
                                            width=2.6 if k == STRATEGY_NAME else 1.5)))
     add_prospectus_line(fig, cum_p / cum_p.cummax() - 1)
-    fig.add_hline(y=-CLIENT_PAIN_DD, line=dict(color="#c0392b", dash="dash"),
+    fig.add_hline(y=-CLIENT_PAIN_DD, line=dict(color="#111111", dash="dash"),
                   annotation_text=f"client's pain threshold (-{CLIENT_PAIN_DD:.0%})",
                   annotation_position="bottom left")
     st.plotly_chart(base_layout(fig, "Fall from the previous peak (drawdown)", pct=True), width="stretch")
@@ -281,17 +276,17 @@ with tab3:
             if not h and run_start is None:
                 run_start = left[i]
             if h and run_start is not None:
-                fig.add_vrect(x0=run_start, x1=left[i], fillcolor="#c0392b", opacity=0.12, line_width=0)
+                fig.add_vrect(x0=run_start, x1=left[i], fillcolor="#9E9E9E", opacity=0.12, line_width=0)
                 run_start = None
         if run_start is not None:
-            fig.add_vrect(x0=run_start, x1=held.index[-1], fillcolor="#c0392b", opacity=0.12, line_width=0)
+            fig.add_vrect(x0=run_start, x1=held.index[-1], fillcolor="#9E9E9E", opacity=0.12, line_width=0)
     fig.add_trace(go.Scatter(x=px_a.loc[view].index, y=px_a.loc[view], name=f"{asset} month-end price",
                              line=dict(color=ASSET_COLORS[asset], width=2.4)))
     fig.add_trace(go.Scatter(x=ma_a.loc[view].index, y=ma_a.loc[view], name=f"{ma_window}-month moving average",
-                             line=dict(color="#566573", width=1.5, dash="dash")))
+                             line=dict(color="#7A7A7A", width=1.5, dash="dash")))
     if use_filter:                                                  # legend entry for the shaded months
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Month held in T-bills",
-                                 marker=dict(symbol="square", size=12, color="rgba(192,57,43,0.25)")))
+                                 marker=dict(symbol="square", size=12, color="rgba(158,158,158,0.35)")))
     fig.update_xaxes(type="date")
     st.plotly_chart(base_layout(fig, f"{ASSET_LABELS[asset]}: price, moving average and months in T-bills",
                                 yaxis_type="log", yaxis_title="Adjusted price (log scale)"), width="stretch")
@@ -308,7 +303,7 @@ with tab4:
     fig = go.Figure()
     for a in w.columns:
         fig.add_trace(go.Bar(x=w.index, y=w[a], name=a, marker_color=ASSET_COLORS[a]))
-    fig.add_trace(go.Bar(x=w.index, y=cash_w, name="T-bills (cash)", marker_color="#d5d8dc"))
+    fig.add_trace(go.Bar(x=w.index, y=cash_w, name="T-bills (cash)", marker_color="#EDEDED"))
     st.plotly_chart(base_layout(fig, "Weights held during each month", pct=True, barmode="stack", bargap=0),
                     width="stretch")
     st.caption(f"Average cash weight: {cash_w.mean():.0%} · annual turnover: "
@@ -406,7 +401,7 @@ with tab9:
     c1, c2 = st.columns(2)
     for col, metric, pct in [(c1, "Sharpe ratio (ann.)", False), (c2, "Max drawdown", True)]:
         fig = go.Figure(go.Bar(x=xs, y=rob.loc[metric, win].astype(float), name="Strategy",
-                               marker_color=[COLORS[STRATEGY_NAME] if (use_filter and m == ma_window) else "#9ab7d3"
+                               marker_color=[COLORS[STRATEGY_NAME] if (use_filter and m == ma_window) else "#D9D9D9"
                                              for m in xs],
                                hovertemplate="%{x} months: %{y:" + (".1%" if pct else ".2f") + "}<extra></extra>"))
         for ref_name, dash in [(STATIC_NAME, "dash"), (BENCHMARK_NAME, "dot")]:
@@ -446,7 +441,7 @@ with tab10:
         fig.add_trace(go.Scatter(x=real.index, y=real, name=k,
                                  line=dict(color=COLORS[k], dash=DASH.get(k, "solid"),
                                            width=2.8 if k == STRATEGY_NAME else 1.5)))
-    fig.add_hline(y=0, line=dict(color="#c0392b", dash="dash"), annotation_text="inflation only",
+    fig.add_hline(y=0, line=dict(color="#111111", dash="dash"), annotation_text="inflation only",
                   annotation_position="bottom left")
     st.plotly_chart(base_layout(fig, f"Annualized return after inflation over the previous {yrs} years",
                                 pct=True), width="stretch")
@@ -505,5 +500,5 @@ with st.expander("Method, data and limitations"):
   data; four US-listed ETFs only; returns in USD (a European investor would hold UCITS versions and carry
   EUR/USD risk); taxes and fund-level differences are ignored.
 """)
-st.caption(f"Data fingerprint `{data_fp}` · Educational project for 2270 Financial Modeling · [Source code]({GITHUB_URL}) · "
+st.caption(f"Data fingerprint `{data_fp}` · Educational project for 2270 Financial Modeling · Group BZ · [Source code]({GITHUB_URL}) · "
            f"[Notebook in Colab]({COLAB_URL}) · Not investment advice.")
