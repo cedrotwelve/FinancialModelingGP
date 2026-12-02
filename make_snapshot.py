@@ -17,7 +17,7 @@ OUT = Path(__file__).parent / "data" / "prices_snapshot.csv"
 
 if __name__ == "__main__":
     raw = core.download_monthly_prices(TICKERS, DATA_START, END)
-    raw = raw.join(core.download_cpi(DATA_START, END), how="left")   # US CPI, for results after inflation
+    raw = raw.join(core.download_cpi(DATA_START, END)[0], how="left")   # US CPI, for results after inflation
     OUT.parent.mkdir(exist_ok=True)
     with open(OUT, "w") as f:
         f.write(f"# Emergency copy of month-end prices (Yahoo Finance, auto_adjust=True) and US CPI (FRED), saved {date.today()}\n")

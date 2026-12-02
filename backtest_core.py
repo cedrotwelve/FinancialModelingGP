@@ -3,45 +3,22 @@
 GENERATED FILE: these functions are the same source as the function cells of the notebook
 FM_trend_portfolio.ipynb, so the notebook and the Streamlit app run identical code.
 """
-import time
 import numpy as np
 import pandas as pd
 import yfinance as yf
 import statsmodels.api as sm
 
-def download_monthly_prices(tickers, start, end, retries=3, pause=5):
-    """Daily adjusted closes from Yahoo Finance (auto_adjust=True: split- and dividend-adjusted)
-    -> last available close of each calendar month. `end` is INCLUSIVE here
-    (yfinance's own `end` argument is exclusive)."""
-    tickers = [tickers] if isinstance(tickers, str) else list(tickers)
-    end_excl = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
-    missing = tickers
-    for attempt in range(retries):
-        try:
-            raw = yf.download(tickers, start=start, end=end_excl, interval="1d",
-                              auto_adjust=True, progress=False)
-            px = raw["Close"]
-        except Exception as e:                       # network error / rate limit
-            print(f"Download attempt {attempt + 1} failed: {e}")
-            px = pd.DataFrame(columns=tickers)
-        if isinstance(px, pd.Series):
-            px = px.to_frame(name=tickers[0])
-        missing = [t for t in tickers if t not in px.columns or px[t].isna().all()]
-        if not missing:
-            break
-        if attempt + 1 < retries:
-            print(f"No data for {missing}, retrying in {pause}s ...")
-            time.sleep(pause)
+def download_monthly_prices(tickers, start, end):
+    """Month-end prices from Yahoo Finance. We download daily adjusted closes (auto_adjust=True: adjusted
+    for splits and dividends) and keep the last close of each month. `end` is included."""
+    end_excl = pd.Timestamp(end) + pd.Timedelta(days=1)          # yfinance does not include its `end` date
+    daily = yf.download(tickers, start=start, end=end_excl, interval="1d",
+                        auto_adjust=True, progress=False)["Close"]
+    monthly = daily.resample("ME").last()                        # last close of each month
+    missing = [t for t in tickers if t not in monthly.columns or monthly[t].isna().all()]
     if missing:
-        raise RuntimeError(f"Yahoo Finance returned no data for {missing}. "
-                           "Re-run the cell (Yahoo rate limits are common).")
-    px = px[tickers]
-    if px.index.tz is not None:
-        px = px.tz_localize(None)
-    monthly = px.groupby(px.index.to_period("M")).last()          # last close of each month
-    monthly.index = monthly.index.to_timestamp(how="end").normalize()
-    monthly.index.name = "date"
-    return monthly
+        raise RuntimeError(f"Yahoo Finance returned no data for {missing}. Wait a minute and run the cell again.")
+    return monthly[tickers].rename_axis("date")
 
 
 def rf_from_irx(irx_pct, periods_per_year=12):
@@ -51,30 +28,19 @@ def rf_from_irx(irx_pct, periods_per_year=12):
     return ((1 + y) ** (1 / periods_per_year) - 1).shift(1).rename("rf")
 
 
-def download_cpi(start, end, series="CPIAUCSL", retries=3, pause=5, return_filled=False):
-    """US consumer price index (FRED, monthly, seasonally adjusted), relabelled at month-end.
+def download_cpi(start, end, series="CPIAUCSL"):
+    """US consumer price index (FRED, monthly, seasonally adjusted), dated at month-end.
     Used only to measure results after inflation; it never enters an investment decision.
     Months missing in FRED (October 2025 had no release, during the US government shutdown) are filled
-    by geometric interpolation between the neighbouring months, which splits the inflation evenly."""
+    by geometric interpolation between the neighbouring months, which splits the inflation evenly.
+    Returns the CPI series and the list of filled months."""
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}&cosd={start}&coed={end}"
-    for attempt in range(retries):
-        try:
-            cpi = pd.read_csv(url, index_col=0, parse_dates=True).iloc[:, 0]
-            break
-        except Exception as e:
-            if attempt + 1 == retries:
-                raise RuntimeError(f"FRED did not return {series}: {e}. Re-run the cell.")
-            time.sleep(pause)
-    cpi = pd.to_numeric(cpi, errors="coerce").dropna()
-    months = pd.period_range(cpi.index[0], cpi.index[-1], freq="M")
-    cpi.index = cpi.index.to_period("M")
-    cpi = cpi.reindex(months)
-    filled = [str(m) for m in cpi.index[cpi.isna()]]
-    cpi = np.exp(np.log(cpi).interpolate())                  # geometric interpolation of missing months
-    cpi.index = cpi.index.to_timestamp(how="end").normalize()
-    cpi.index.name = "date"
-    cpi = cpi.rename("CPI")
-    return (cpi, filled) if return_filled else cpi
+    cpi = pd.read_csv(url, index_col=0, parse_dates=True).iloc[:, 0]
+    cpi = pd.to_numeric(cpi, errors="coerce")                    # a month without a release becomes NaN
+    cpi = cpi.resample("ME").last()                              # dated at month-end, like the prices
+    filled = list(cpi.index[cpi.isna()].strftime("%Y-%m"))
+    cpi = np.exp(np.log(cpi).interpolate())                      # geometric interpolation of missing months
+    return cpi.rename("CPI").rename_axis("date"), filled
 
 
 def data_fingerprint(prices, irx, cpi, start, window=10):
@@ -91,130 +57,72 @@ def data_fingerprint(prices, irx, cpi, start, window=10):
     return hashlib.sha256(text.encode()).hexdigest()[:10]
 
 
-def make_fixed_rule(weights):
-    """Constant target weights (used for the 60/40 benchmark)."""
-    w = pd.Series(weights, dtype=float)
-    def rule(prices_hist):
-        return w.copy()
-    return rule
+def target_weights(prices, base_weights, window=10, use_filter=True):
+    """Weights decided at each month-end, using prices up to that month-end only.
+    With the filter, an asset keeps its base weight while its price is above its `window`-month simple
+    moving average and goes to cash otherwise (Faber, 2007). Without the filter the weights are fixed.
+    Whatever is not invested in the assets is held in cash."""
+    base = pd.Series(base_weights).reindex(prices.columns).fillna(0.0)
+    if not use_filter:
+        return pd.DataFrame(1.0, index=prices.index, columns=prices.columns) * base
+    above = prices > prices.rolling(window).mean()     # False while the average is not available yet
+    return above * base
 
 
-def make_trend_rule(base_weights, window=10, use_filter=True):
-    """Faber (2007)-style trend filter. At each month-end, an asset keeps its base weight if its
-    price is above its `window`-month simple moving average; otherwise its weight goes to cash.
-    `prices_hist` contains prices up to and including the decision date only."""
-    base = pd.Series(base_weights, dtype=float)
-    def rule(prices_hist):
-        if not use_filter:
-            return base.copy()
-        p = prices_hist[base.index].iloc[-window:]
-        full = (len(p) == window) & p.notna().all()     # require a complete window
-        above = p.iloc[-1] > p.mean()                    # month-end price vs moving average
-        return base.where(above & full, 0.0)
-    return rule
+def backtest(prices, target, rf, tc_bps, start):
+    """Vectorized monthly backtest with simple returns (the method of Lecture 4).
+    target : weights decided at each month-end (from target_weights)
+    rf     : return on cash during each month
+    start  : first month with a return; the first decision is taken at the month-end before it
+    Returns (res, held): res has the gross and net return, turnover and cost of each month;
+    held has the asset weights held during each month."""
+    rets = prices.pct_change(fill_method=None)
+    held = target.shift(1).loc[start:]               # decided at month-end t, held during month t+1
+    rets = rets.loc[start:]
+    gross = (held * rets).sum(axis=1) + (1 - held.sum(axis=1)) * rf.reindex(held.index)
+    # during each month the weights drift with prices; at month-end we trade back to the new target
+    drifted = (held * (1 + rets)).div(1 + gross, axis=0).shift(1).fillna(0.0)   # first month: all in cash
+    turnover = (held - drifted).abs().sum(axis=1)
+    cost = turnover * tc_bps / 10_000                # paid when trading, so it reduces the money invested
+    net = (1 + gross) * (1 - cost) - 1
+    res = pd.DataFrame({"gross": gross, "net": net, "turnover": turnover, "cost": cost})
+    return res, held
 
 
-def rebalance_flags(dates, rule):
-    """True on the dates where the portfolio is rebalanced (always on the first date)."""
-    flags = np.zeros(len(dates), dtype=bool)
-    if rule != "BH":
-        freq = {"M": "M", "Q": "Q", "A": "Y"}[rule]
-        per = np.asarray(dates.to_period(freq))
-        flags[:-1] = per[:-1] != per[1:]               # last observation of each period
-    flags[0] = True                                    # initial investment
-    return pd.Series(flags, index=dates)
-
-
-def run_backtest(prices, weight_fn, rebalance="M", tc_bps=0.0, rf=None, start=None):
-    """Event-driven monthly backtest.
-    prices : month-end prices (may include a warm-up period before `start`)
-    start  : first month whose return is recorded. The first decision is taken at the last
-             month-end before `start`, using data up to that date only.
-    rf     : per-period return earned by the cash weight, indexed by return date
-    Returns (res, weights): res has gross/net returns, turnover and cost per return date;
-    weights are the asset weights HELD during each return period (decided one period earlier)."""
-    rets  = prices.pct_change(fill_method=None)
-    dates = prices.index
-    i0 = 0
-    if start is not None:
-        i0 = int(dates.searchsorted(pd.Timestamp(start))) - 1
-        if i0 < 0:
-            raise ValueError("No month-end before `start`: cannot take the first decision.")
-    trade_dates = dates[i0:]
-    flags = rebalance_flags(trade_dates, rebalance)
-    tc    = tc_bps / 10_000
-    w     = pd.Series(0.0, index=prices.columns)       # start in cash
-    rows, held, warn = [], [], []
-
-    for k in range(len(trade_dates) - 1):
-        t, t_next = trade_dates[k], trade_dates[k + 1]
-        turnover = 0.0
-        if flags.iloc[k]:
-            target = weight_fn(prices.loc[:t]).reindex(prices.columns).fillna(0.0)
-            turnover = float((target - w).abs().sum())
-            w = target
-
-        r = rets.loc[t_next]
-        missing = (w != 0) & r.isna()
-        if missing.any():                              # held asset without a return: flag it
-            warn.append((t_next.strftime("%Y-%m"), list(r.index[missing])))
-        r = r.fillna(0.0)
-
-        rf_t = 0.0 if rf is None else rf.get(t_next, np.nan)
-        if pd.isna(rf_t):
-            warn.append((t_next.strftime("%Y-%m"), "risk-free missing"))
-            rf_t = 0.0
-        cash_w = 1.0 - float(w.sum())
-        gross  = float((w * r).sum() + cash_w * rf_t)
-        cost   = turnover * tc                          # paid at the trade, at month-end t
-        net    = (1 + gross) * (1 - cost) - 1
-
-        rows.append((t_next, gross, net, turnover, cost))
-        held.append(w.rename(t_next))
-        w = w * (1 + r) / (1 + gross)                  # weights drift until the next rebalance
-
-    if warn:
-        print(f"WARNING: {len(warn)} data issues (returns set to 0):", warn[:5])
-    res = pd.DataFrame(rows, columns=["date", "gross", "net", "turnover", "cost"]).set_index("date")
-    return res, pd.DataFrame(held)
-
-
-def run_all(prices, rf, base_weights, bench_weights, ma_window=10, use_filter=True,
-            tc_bps=10.0, bench_tc_bps=None, rebalance="M", start=None, ref_weights=None):
-    """Runs the strategy, the unfiltered static mix, the benchmark and (optionally) a reference
-    portfolio on the same sample. By default all portfolios pay the same trading cost (tc_bps);
-    bench_tc_bps sets a different cost for the benchmark and the reference.
-    This is the single entry point used by both the notebook and the Streamlit app."""
-    if use_filter and start is not None:
-        n_hist = int(prices.index.searchsorted(pd.Timestamp(start)))   # month-ends up to the first decision
-        if n_hist < ma_window:
-            raise ValueError(f"A {ma_window}-month moving average needs {ma_window} month-ends before {start}, "
-                             f"but the data have {n_hist}. Start the download earlier or shorten the window.")
-    if bench_tc_bps is None:
-        bench_tc_bps = tc_bps
-    strat, weights = run_backtest(prices, make_trend_rule(base_weights, ma_window, use_filter),
-                                  rebalance, tc_bps, rf, start)
-    static, _ = run_backtest(prices, make_trend_rule(base_weights, ma_window, False),
-                             rebalance, tc_bps, rf, start)
-    bench, _ = run_backtest(prices, make_fixed_rule(bench_weights),
-                            rebalance, bench_tc_bps, rf, start)
+def run_all(prices, rf, base_weights, bench_weights, ma_window=10, use_filter=True, tc_bps=10.0,
+            start=None, ref_weights=None):
+    """The strategy, the same mix without the filter, the benchmark and (optionally) a reference portfolio,
+    on the same sample and net of the same trading cost. Used by both the notebook and the Streamlit app."""
+    n_hist = len(prices.loc[:start])                 # month-ends up to the first decision
+    if use_filter and n_hist < ma_window:
+        raise ValueError(f"A {ma_window}-month moving average needs {ma_window} month-ends before {start}, "
+                         f"but the data have {n_hist}. Start the download earlier or shorten the window.")
+    strat, weights = backtest(prices, target_weights(prices, base_weights, ma_window, use_filter), rf, tc_bps, start)
+    static, _ = backtest(prices, target_weights(prices, base_weights, use_filter=False), rf, tc_bps, start)
+    bench, _ = backtest(prices, target_weights(prices, bench_weights, use_filter=False), rf, tc_bps, start)
     out = {"strategy": strat, "weights": weights, "static": static,
            "benchmark": bench, "rf": rf.reindex(strat.index)}
     if ref_weights is not None:
-        out["reference"], _ = run_backtest(prices, make_fixed_rule(ref_weights),
-                                           rebalance, bench_tc_bps, rf, start)
+        out["reference"], _ = backtest(prices, target_weights(prices, ref_weights, use_filter=False),
+                                       rf, tc_bps, start)
     return out
 
 
+def sharpe_ratio(r, rf, ppy=12):
+    """Annualized Sharpe ratio: average excess return x 12 over volatility of excess returns x sqrt(12)."""
+    ex = r - rf
+    return ex.mean() * ppy / (ex.std() * np.sqrt(ppy))
+
+
 def perf_stats(r, rf, bench=None, ppy=12):
-    """Performance measures of a periodic simple-return series (definitions in the notebook)."""
+    """Performance measures of a monthly simple-return series (definitions in the notebook)."""
     ex = r - rf
     wealth = (1 + r).cumprod()
     out = {
         "Avg. return (ann.)":     r.mean() * ppy,
         "CAGR":                   wealth.iloc[-1] ** (ppy / len(r)) - 1,
         "Volatility (ann.)":      r.std() * np.sqrt(ppy),
-        "Sharpe ratio (ann.)":    ex.mean() * ppy / (ex.std() * np.sqrt(ppy)),
+        "Sharpe ratio (ann.)":    sharpe_ratio(r, rf, ppy),
         "Max drawdown":           (wealth / wealth.cummax() - 1).min(),
         "Worst 12-month return":  (1 + r).rolling(ppy).apply(np.prod, raw=True).min() - 1,
     }
@@ -264,15 +172,14 @@ def trade_log(weights, prices, window):
     The decision is taken at the month-end before the holding month, using that month-end's price and
     moving average. The initial purchase is not listed."""
     sma = prices.rolling(window).mean()
-    held = (weights > 0).astype(int)
+    change = (weights > 0).astype(int).diff()          # +1: back into the ETF, -1: moved to T-bills
     rows = []
-    for asset in held.columns:
-        change = held[asset].diff()
-        for when in change.index[change.fillna(0) != 0]:
-            decided = prices.index[prices.index.get_loc(when) - 1]
+    for asset in change.columns:
+        for when in change.index[change[asset].fillna(0) != 0]:
+            decided = when - pd.offsets.MonthEnd(1)    # the month-end before the holding month
             p, m = prices.loc[decided, asset], sma.loc[decided, asset]
             rows.append({"decided at": decided, "holding month": when, "ETF": asset,
-                         "action": "Buy (back above average)" if change[when] > 0 else "Sell (below average)",
+                         "action": "Buy (back above average)" if change.loc[when, asset] > 0 else "Sell (below average)",
                          "price": p, "moving average": m, "price vs average": p / m - 1})
     cols = ["decided at", "holding month", "ETF", "action", "price", "moving average", "price vs average"]
     return pd.DataFrame(rows, columns=cols).sort_values(["decided at", "ETF"]).reset_index(drop=True)
@@ -313,16 +220,9 @@ STRESS_PERIODS = {   # (first, last) month of returns, both included
 
 
 def stress_returns(series, periods=STRESS_PERIODS):
-    """Compounded return of each portfolio in each stress period (periods not fully in the sample are skipped).
-    series: dict {name: monthly return series}."""
+    """Compounded return of each portfolio in each stress period. series: dict {name: monthly returns}."""
     df = pd.DataFrame(series)
-    months = df.index.to_period("M")
-    rows = {}
-    for label, (a, b) in periods.items():
-        inside = (months >= pd.Period(a, "M")) & (months <= pd.Period(b, "M"))
-        if inside.sum() == len(pd.period_range(a, b, freq="M")):
-            rows[label] = (1 + df[inside]).prod() - 1
-    return pd.DataFrame(rows).T
+    return pd.DataFrame({label: (1 + df.loc[a:b]).prod() - 1 for label, (a, b) in periods.items()}).T
 
 
 def relative_stats(r, rf, others, ppy=12):
@@ -343,36 +243,33 @@ ROBUSTNESS_ROWS = ["Avg. return (ann.)", "Volatility (ann.)", "Sharpe ratio (ann
                    "Worst 12-month return", "Alpha (ann.)", "Information ratio", "Annual turnover"]
 
 
-def window_sensitivity(prices, rf, base_weights, bench_weights, windows, tc_bps, rebalance="M", start=None, ppy=12):
+def window_sensitivity(prices, rf, base_weights, bench_weights, windows, tc_bps, start=None, ppy=12):
     """The strategy with each moving-average window (all portfolios net of tc_bps), plus the unfiltered mix."""
     cols = {}
-    for m in list(windows) + [None]:
-        o = run_all(prices, rf, base_weights, bench_weights, m or 10, m is not None, tc_bps, tc_bps, rebalance, start)
-        st = perf_stats(o["strategy"]["net"], o["rf"], o["benchmark"]["net"], ppy)
-        st["Annual turnover"] = o["strategy"]["turnover"].iloc[1:].mean() * ppy
-        cols["No filter" if m is None else f"{m} months"] = st
+    for m in windows:
+        o = run_all(prices, rf, base_weights, bench_weights, m, True, tc_bps, start)
+        cols[f"{m} months"] = perf_stats(o["strategy"]["net"], o["rf"], o["benchmark"]["net"], ppy)
+        cols[f"{m} months"]["Annual turnover"] = o["strategy"]["turnover"].iloc[1:].mean() * ppy
+    cols["No filter"] = perf_stats(o["static"]["net"], o["rf"], o["benchmark"]["net"], ppy)
+    cols["No filter"]["Annual turnover"] = o["static"]["turnover"].iloc[1:].mean() * ppy
     return pd.DataFrame(cols).loc[ROBUSTNESS_ROWS]
 
 
-def breakeven_cost(prices, rf, base_weights, bench_weights, ma_window, versus="static", rebalance="M",
-                   start=None, hi=300.0, ppy=12):
+def breakeven_cost(prices, rf, base_weights, bench_weights, ma_window, versus="static", start=None,
+                   max_bps=300, ppy=12):
     """Trading cost in bp (paid by every portfolio) at which the strategy's Sharpe ratio falls to that of the
-    static mix (versus="static") or of the benchmark (versus="benchmark"). Found by bisection.
-    Returns 0 if the strategy is already behind at 0 bp and None if it is still ahead at `hi` bp."""
-    def gap(c):
-        o = run_all(prices, rf, base_weights, bench_weights, ma_window, True, c, c, rebalance, start)
-        s_ = perf_stats(o["strategy"]["net"], o["rf"], None, ppy)["Sharpe ratio (ann.)"]
-        b_ = perf_stats(o[versus]["net"], o["rf"], None, ppy)["Sharpe ratio (ann.)"]
-        return s_ - b_
-    lo, up = 0.0, float(hi)
-    if gap(lo) <= 0:
-        return 0.0
-    if gap(up) > 0:
-        return None
-    for _ in range(12):                      # precision: hi / 2**12, about 0.07 bp
-        mid = (lo + up) / 2
-        lo, up = (mid, up) if gap(mid) > 0 else (lo, mid)
-    return (lo + up) / 2
+    static mix (versus="static") or of the benchmark (versus="benchmark").
+    As in Lecture 4, we try costs of 0, 1, 2, ... bp; between the last cost at which the strategy is still
+    ahead and the first at which it is not, we interpolate linearly.
+    Returns 0 if the strategy is behind already at 0 bp and None if it is still ahead at `max_bps`."""
+    previous = None
+    for c in range(max_bps + 1):
+        o = run_all(prices, rf, base_weights, bench_weights, ma_window, True, c, start)
+        gap = sharpe_ratio(o["strategy"]["net"], o["rf"], ppy) - sharpe_ratio(o[versus]["net"], o["rf"], ppy)
+        if gap <= 0:
+            return 0.0 if previous is None else (c - 1) + previous / (previous - gap)
+        previous = gap
+    return None
 
 
 def inflation_stats(series, inflation, ppy=12):

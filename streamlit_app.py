@@ -6,6 +6,7 @@ Run locally with:  streamlit run streamlit_app.py
 """
 import hashlib
 import importlib
+import time
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,6 @@ BENCH_WEIGHTS = {"SPY": 0.60, "IEF": 0.40}   # benchmark: alpha, beta, informati
 REF_WEIGHTS   = {"SPY": 1.00}                # reference only: US equities alone
 RF_TICKER     = "^IRX"
 DATA_START, START, END = "2005-01-01", "2006-01-01", "2025-12-31"
-REBALANCE     = "M"
 PERIODS_PER_YEAR = 12
 CLIENT_PAIN_DD = 0.20              # the client would sell in panic after a ~20% fall (prospectus)
 PROSPECTUS = {"use_filter": True, "ma_window": 10, "tc_bps": 10}   # settings used in the prospectus
@@ -55,8 +55,15 @@ SNAPSHOT = Path(__file__).parent / "data" / "prices_snapshot.csv"   # emergency 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Downloading monthly prices from Yahoo Finance ...")
 def load_live():
-    raw = core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
-    raw = raw.join(core.download_cpi(DATA_START, END), how="left")         # US CPI from FRED
+    for attempt in range(3):                       # Yahoo often rate-limits cloud servers: try three times
+        try:
+            raw = core.download_monthly_prices(list(BASE_WEIGHTS) + [RF_TICKER], DATA_START, END)
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(5)
+    raw = raw.join(core.download_cpi(DATA_START, END)[0], how="left")      # US CPI from FRED
     return raw, pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d %H:%M UTC")
 
 
@@ -84,20 +91,20 @@ def load_data():
 def compute(ma_window, use_filter, tc_bps, core_version, data_source):
     prices, rf_ret, _, _ = load_data()
     return core.run_all(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, use_filter,
-                        tc_bps, tc_bps, REBALANCE, START, ref_weights=REF_WEIGHTS)   # same costs for all
+                        tc_bps, START, ref_weights=REF_WEIGHTS)   # same costs for all portfolios
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Running the backtest for every moving-average window ...")
 def robustness(tc_bps, core_version, data_source):
     prices, rf_ret, _, _ = load_data()
     return core.window_sensitivity(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, range(2, 13), tc_bps,
-                                   REBALANCE, START, PERIODS_PER_YEAR)
+                                   START, PERIODS_PER_YEAR)
 
 
 @st.cache_data(ttl=24 * 3600, show_spinner="Finding the breakeven trading cost ...")
 def breakevens(ma_window, core_version, data_source):
     prices, rf_ret, _, _ = load_data()
-    return tuple(core.breakeven_cost(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, v, REBALANCE, START)
+    return tuple(core.breakeven_cost(prices, rf_ret, BASE_WEIGHTS, BENCH_WEIGHTS, ma_window, v, START)
                  for v in ("static", "benchmark"))
 
 
