@@ -404,9 +404,13 @@ with tab9:
                                marker_color=[COLORS[STRATEGY_NAME] if (use_filter and m == ma_window) else "#F2B3AD"
                                              for m in xs],
                                hovertemplate="%{x} months: %{y:" + (".1%" if pct else ".2f") + "}<extra></extra>"))
+        refs = {k: stats.loc[metric, k] for k in (STATIC_NAME, BENCHMARK_NAME)}
         for ref_name, dash in [(STATIC_NAME, "dash"), (BENCHMARK_NAME, "dot")]:
-            fig.add_hline(y=stats.loc[metric, ref_name], line=dict(color=COLORS[ref_name], dash=dash, width=2),
-                          annotation_text=ref_name.split(" (")[0], annotation_position="top left")
+            other = refs[BENCHMARK_NAME if ref_name == STATIC_NAME else STATIC_NAME]
+            # label on the side away from the other line, so the two labels never overlap
+            fig.add_hline(y=refs[ref_name], line=dict(color=COLORS[ref_name], dash=dash, width=2),
+                          annotation_text=ref_name.split(" (")[0],
+                          annotation_position="top left" if refs[ref_name] >= other else "bottom left")
         fig = base_layout(fig, metric, height=340, pct=pct, xaxis_title="Moving-average window (months)")
         fig.update_xaxes(dtick=1); fig.update_layout(hovermode="closest", showlegend=False)
         col.plotly_chart(fig, width="stretch")
