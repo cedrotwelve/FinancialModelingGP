@@ -132,9 +132,6 @@ for k, v in PROSPECTUS.items():
 def reset_to_prospectus():
     st.session_state.update(PROSPECTUS)
 
-st.sidebar.markdown("**2270 Financial Modeling**")
-st.sidebar.caption("Nova SBE · Group BZ")
-st.sidebar.divider()
 st.sidebar.header("Assumptions")
 st.sidebar.toggle("Trend filter on", key="use_filter",
                   help="Off = hold the static 25% mix, rebalanced monthly.")
