@@ -231,6 +231,9 @@ def base_layout(fig, title, height=440, pct=False, **kw):
     return fig
 
 
+LABEL_BG = "rgba(255,255,255,0.85)"   # white background: line labels stay readable over lines and bars
+
+
 def add_prospectus_line(fig, y):
     if not is_default:
         fig.add_trace(go.Scatter(x=y.index, y=y, name=PROSPECTUS_NAME,
@@ -261,7 +264,7 @@ with tab2:
     add_prospectus_line(fig, cum_p / cum_p.cummax() - 1)
     fig.add_hline(y=-CLIENT_PAIN_DD, line=dict(color="#111111", dash="dash"),
                   annotation_text=f"client's pain threshold (-{CLIENT_PAIN_DD:.0%})",
-                  annotation_position="bottom left")
+                  annotation_position="bottom right", annotation_bgcolor=LABEL_BG)
     st.plotly_chart(base_layout(fig, "Fall from the previous peak (drawdown)", pct=True), width="stretch")
 
 with tab3:
@@ -295,6 +298,9 @@ with tab3:
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Month held in T-bills",
                                  marker=dict(symbol="square", size=12, color="rgba(158,158,158,0.35)")))
     fig.update_xaxes(type="date")
+    lo, hi = px_a.loc[view].min(), px_a.loc[view].max()
+    ticks = [m * 10 ** e for e in range(-1, 5) for m in (1, 1.5, 2, 3, 5, 7)]
+    fig.update_yaxes(tickvals=[t for t in ticks if lo * 0.9 <= t <= hi * 1.1], tickformat=",.0f")
     st.plotly_chart(base_layout(fig, f"{ASSET_LABELS[asset]}: price, moving average and months in T-bills",
                                 yaxis_type="log", yaxis_title="Adjusted price (log scale)"), width="stretch")
     if use_filter:
@@ -309,10 +315,11 @@ with tab4:
     w = out["weights"]
     fig = go.Figure()
     for a in w.columns:
-        fig.add_trace(go.Bar(x=w.index, y=w[a], name=a, marker_color=ASSET_COLORS[a]))
-    fig.add_trace(go.Bar(x=w.index, y=cash_w, name="T-bills (cash)", marker_color="#E3E3E3"))
-    st.plotly_chart(base_layout(fig, "Weights held during each month", pct=True, barmode="stack", bargap=0),
-                    width="stretch")
+        fig.add_trace(go.Bar(x=w.index, y=w[a], name=a, marker_color=ASSET_COLORS[a], marker_line_width=0))
+    fig.add_trace(go.Bar(x=w.index, y=cash_w, name="T-bills (cash)", marker_color="#E3E3E3", marker_line_width=0))
+    fig = base_layout(fig, "Weights held during each month", pct=True, barmode="stack", bargap=0)
+    fig.update_layout(legend_traceorder="normal")
+    st.plotly_chart(fig, width="stretch")
     st.caption(f"Average cash weight: {cash_w.mean():.0%} · annual turnover: "
                f"{out['strategy']['turnover'].iloc[1:].mean() * PERIODS_PER_YEAR:.0%} · annual cost drag: "
                f"{out['strategy']['cost'].iloc[1:].mean() * PERIODS_PER_YEAR:.2%}")
@@ -417,7 +424,8 @@ with tab9:
             # label on the side away from the other line, so the two labels never overlap
             fig.add_hline(y=refs[ref_name], line=dict(color=COLORS[ref_name], dash=dash, width=2),
                           annotation_text=ref_name.split(" (")[0],
-                          annotation_position="top left" if refs[ref_name] >= other else "bottom left")
+                          annotation_position="top left" if refs[ref_name] >= other else "bottom left",
+                          annotation_bgcolor=LABEL_BG)
         fig = base_layout(fig, metric, height=340, pct=pct, xaxis_title="Moving-average window (months)")
         fig.update_xaxes(dtick=1); fig.update_layout(hovermode="closest", showlegend=False)
         col.plotly_chart(fig, width="stretch")
@@ -453,7 +461,7 @@ with tab10:
                                  line=dict(color=COLORS[k], dash=DASH.get(k, "solid"),
                                            width=2.8 if k == STRATEGY_NAME else 1.5)))
     fig.add_hline(y=0, line=dict(color="#111111", dash="dash"), annotation_text="inflation only",
-                  annotation_position="bottom left")
+                  annotation_position="bottom right", annotation_bgcolor=LABEL_BG)
     st.plotly_chart(base_layout(fig, f"Annualized return after inflation over the previous {yrs} years",
                                 pct=True), width="stretch")
     st.caption("Windows overlap (they move one month at a time), so they are not independent observations: they show "
