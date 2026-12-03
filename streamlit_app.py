@@ -132,28 +132,24 @@ for k, v in PROSPECTUS.items():
 def reset_to_prospectus():
     st.session_state.update(PROSPECTUS)
 
-st.sidebar.markdown("**2270 Financial Modeling**")
-st.sidebar.caption("Nova SBE · Group BZ")
-st.sidebar.divider()
-st.sidebar.header("Assumptions")
+st.sidebar.caption("**Who is this for?** A cautious investor aged 50–60, 5–10 years from retirement, who wants to "
+                   "beat inflation but would sell in panic after a 20% fall.")
+st.sidebar.markdown("**Assumptions**")
 st.sidebar.toggle("Trend filter on", key="use_filter",
                   help="Off = hold the static 25% mix, rebalanced monthly.")
 st.sidebar.slider("Moving-average window (months)", 2, 12, key="ma_window",
                   disabled=not st.session_state.use_filter,
                   help="An ETF priced below its moving average at month-end is held in T-bills next month. "
                        "Maximum 12: prices start in 2005.")
-st.sidebar.slider("Transaction cost (bp per unit of turnover)", 0, 100, step=5, key="tc_bps",
-                  help="Applied to every portfolio: the strategy, the static mix, the 60/40 benchmark and the S&P 500.")
+st.sidebar.slider("Trading cost (bp)", 0, 100, step=5, key="tc_bps",
+                  help="Basis points per unit of turnover. Applied to every portfolio: the strategy, the static mix, the 60/40 benchmark and the S&P 500.")
 use_filter, ma_window, tc_bps = st.session_state.use_filter, st.session_state.ma_window, st.session_state.tc_bps
 is_default = (use_filter, ma_window, tc_bps) == tuple(PROSPECTUS.values())
 st.sidebar.button("↺ Reset to prospectus settings", on_click=reset_to_prospectus,
                   disabled=is_default, width="stretch")
-st.sidebar.caption("✅ Prospectus settings: the numbers match the prospectus and the notebook." if is_default
-                   else "Prospectus settings: filter on, 10-month window, 10 bp. They are shown as a dashed "
-                        "line in the charts for comparison.")
-st.sidebar.divider()
-st.sidebar.markdown("**Who is this for?**  \nA cautious retail investor aged 50–60, saving for retirement over "
-                    "5–10 years, who wants to beat inflation but would sell in panic after a 20% fall.")
+st.sidebar.caption("✅ Prospectus settings" if is_default
+                   else "Dashed line in the charts: prospectus settings.")
+st.sidebar.caption("**2270 Financial Modeling** · Nova SBE · Group BZ")
 
 # ---- Header --------------------------------------------------------------------
 st.title("Trend-filtered multi-asset ETF portfolio")
