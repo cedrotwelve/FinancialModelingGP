@@ -40,6 +40,8 @@ streamlit run streamlit_app.py
 
 Data are downloaded from Yahoo Finance through `yfinance` at run time; no API key and no data files are needed.
 
+**Development history.** The branches named `v1`–`v13` are snapshots saved before each major change, kept as restore points. The final version is on `main`.
+
 ## Reference
 
 Faber, M. T. (2007). A Quantitative Approach to Tactical Asset Allocation. *Journal of Wealth Management*, 9(4), 69–79.
