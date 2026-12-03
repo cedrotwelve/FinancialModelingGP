@@ -38,9 +38,9 @@ pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-Data are downloaded from Yahoo Finance through `yfinance` at run time; no API key and no data files are needed.
+Data are downloaded at run time from Yahoo Finance through `yfinance` (prices and T-bill rate) and from FRED (US CPI); no API key is needed.
 
-**Development history.** The branches named `v1`–`v13` are snapshots saved before each major change, kept as restore points. The final version is on `main`.
+**Development history.** The branches named `v1`–`v14` are snapshots saved before each major change, kept as restore points. The final version is on `main`.
 
 ## Reference
 
